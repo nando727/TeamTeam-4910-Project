@@ -246,6 +246,9 @@
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
+/* usability: any class that sets display (.error is flow-root) beats the browser's
+   own [hidden] rule, which left an empty red box under the password rules */
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
