@@ -17,7 +17,8 @@ erDiagram
             enum role
             enum status
             varchar name
-            varchar email }
+            varchar email
+            varchar phone }
     sponsors { int id PK
                varchar name
                varchar contact_email UK

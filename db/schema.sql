@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS users (
   sessions_valid_from DATETIME(3) NULL,
   -- Sponsor-role users act for one organization (see migration 007).
   sponsor_id INT NULL,
+  -- aa-36 optional contact number (migration 027)
+  phone VARCHAR(32) NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_users_sponsor FOREIGN KEY (sponsor_id) REFERENCES sponsors(id)
 );

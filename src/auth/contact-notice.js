@@ -54,4 +54,35 @@ async function notifyEmailChanged(previous, updated) {
   });
 }
 
-module.exports = { notifyEmailChanged };
+/* aa-37 a changed name or phone is announced to the account's address
+ * an email change already has its own notice, above, to the old address
+ * worded for either the owner or a sponsor having made it
+*/
+const DETAILS = [['name', 'Name'], ['phone', 'Phone']];
+
+async function notifyDetailsChanged(previous, updated) {
+  if (!previous || !updated || !updated.email) return null;
+  const changed = DETAILS.filter(([key]) => (previous[key] || null) !== (updated[key] || null));
+  if (!changed.length) return null;
+
+  const lines = changed.flatMap(([key, label]) => [
+    `  ${label} was:  ${previous[key] || '(none)'}`,
+    `  ${label} now:  ${updated[key] || '(none)'}`,
+  ]);
+  return sendMail({
+    to: updated.email,
+    subject: 'Good Driver Incentive Program: your account details were changed',
+    text: [
+      `Hi ${updated.name || updated.username},`,
+      '',
+      `The details on your account (${updated.username}) were changed on ${new Date().toUTCString()}.`,
+      '',
+      ...lines,
+      '',
+      'If you made this change, there is nothing to do.',
+      'If you did not, tell your sponsor or an administrator.',
+    ].join('\n'),
+  });
+}
+
+module.exports = { notifyEmailChanged, notifyDetailsChanged };

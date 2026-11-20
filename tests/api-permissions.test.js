@@ -63,7 +63,7 @@ beforeEach(() => {
       return [{ id: account.id, name: username, email: `${username}@example.com`, username, role: account.role, status: 'active' }];
     }
     if (sql.startsWith('UPDATE users SET name')) {
-      const [name, email, id] = params;
+      const [name, email, , id] = params;
       contactUpdates.push({ name, email, id });
       return { affectedRows: 1 };
     }

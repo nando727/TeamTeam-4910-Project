@@ -15,6 +15,7 @@ const {
 const router = express.Router();
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_PHONE = 32; // aa-36 the column's width, the format check is AA-43
 
 // ---- About (public) -------------------------------------------------------
 
@@ -48,7 +49,7 @@ function renderProfile(req, res, profile, { editing = false, values = null, erro
   return res.status(status).render('profile', {
     profile,
     editing,
-    values: values || { name: profile.name || '', email: profile.email || '' },
+    values: values || { name: profile.name || '', email: profile.email || '', phone: profile.phone || '' },
     error,
     success,
     token: formToken(req),
@@ -107,11 +108,12 @@ router.get('/profile/edit', requireLogin, loadProfile, (req, res) => {
 
 router.post('/profile', requireLogin, requireFormToken, loadProfile, async (req, res, next) => {
   const read = key => (typeof req.body[key] === 'string' ? req.body[key].trim() : '');
-  const values = { name: read('name'), email: read('email') };
+  const values = { name: read('name'), email: read('email'), phone: read('phone') };
 
   const problems = [];
   if (!values.name || values.name.length > 255) problems.push('Enter a name (up to 255 characters).');
   if (!values.email || values.email.length > 255 || !EMAIL_PATTERN.test(values.email)) problems.push('Enter a valid email address.');
+  if (values.phone.length > MAX_PHONE) problems.push(`Enter a phone number of up to ${MAX_PHONE} characters, or leave it blank.`);
   if (problems.length) {
     return renderProfile(req, res, req.profile, { editing: true, values, error: problems.join(' '), status: 400 });
   }

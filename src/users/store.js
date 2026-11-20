@@ -5,7 +5,7 @@ const { invalidateResetTokens } = require('../auth/password-reset');
 const { recordPasswordUsed, recentPasswordHashes } = require('../auth/password-history');
 const { recordEvent } = require('../audit/log');
 const { notifyPasswordChanged, notifiesFor } = require('../auth/password-notice');
-const { notifyEmailChanged } = require('../auth/contact-notice');
+const { notifyEmailChanged, notifyDetailsChanged } = require('../auth/contact-notice');
 
 // How a password came to be set, for the audit log. Anything else is recorded
 // as 'unknown' rather than dropped.
@@ -77,7 +77,7 @@ async function createUser({ name, email, username, password, role, sponsorId = n
 
 async function findUserById(id) {
   const rows = await db.query(
-    'SELECT id, name, email, username, role, status, sponsor_id FROM users WHERE id = ?',
+    'SELECT id, name, email, username, role, status, sponsor_id, phone FROM users WHERE id = ?',
     [id]
   );
   return rows[0] || null;
@@ -411,9 +411,11 @@ async function updateUserStatus(id, status) {
 }
 
 // Updates the editable profile fields and returns the fresh row.
-async function updateUserContact(id, { name, email }) {
+// aa-36 phone left undefined keeps the stored one, a sponsor's driver edit has no phone field
+async function updateUserContact(id, { name, email, phone }) {
   const current = await findUserById(id);
   if (!current) return null;
+  const newPhone = phone === undefined ? (current.phone ?? null) : (phone || null);
 
   // Only a changed email is checked, so an account keeps working even if an
   // older row already shares its address.
@@ -425,7 +427,7 @@ async function updateUserContact(id, { name, email }) {
   }
 
   try {
-    await db.query('UPDATE users SET name = ?, email = ? WHERE id = ?', [name, email, id]);
+    await db.query('UPDATE users SET name = ?, email = ?, phone = ? WHERE id = ?', [name, email, newPhone, id]);
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY') {
       throw new DuplicateError('A user with that email already exists.');
@@ -443,6 +445,7 @@ async function updateUserContact(id, { name, email }) {
   // costs no extra query. As with the password notice, a send that fails is
   // logged by sendMail and does not undo the change.
   await notifyEmailChanged(current, updated);
+  await notifyDetailsChanged(current, updated);
   return updated;
 }
 
