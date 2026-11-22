@@ -59,6 +59,8 @@ beforeEach(() => {
     }
 
     if (sql.startsWith('SELECT sessions_valid_from')) return [{ revoked: 0 }];
+    // aa-38 the profile page now asks the new address first
+    if (sql.includes('email_changes')) return { affectedRows: 1 };
 
     throw new Error(`Unexpected query: ${sql}`);
   });
@@ -74,7 +76,8 @@ function notices() {
 }
 
 describe('changing the address on an account', () => {
-  test('the profile page tells the address being replaced', async () => {
+  // aa-38 the old address hears about it once the new one is confirmed, tests/email-change-confirm.test.js
+  test('the profile page changes nothing until the new address confirms', async () => {
     const agent = request.agent(app);
     await agent.post('/login').type('form').send({ username: USER.username, password: PASSWORD }).expect(302);
     const page = await agent.get('/profile/edit').expect(200);
@@ -83,10 +86,9 @@ describe('changing the address on an account', () => {
     await agent.post('/profile').type('form')
       .send({ token, name: USER.name, email: NEW_EMAIL }).expect(200);
 
-    const sent = notices();
-    expect(sent).toHaveLength(1);
-    // The old address, not the new one: the new inbox may be the attacker's.
-    expect(sent[0].to).toBe(OLD_EMAIL);
+    expect(notices()).toHaveLength(0);
+    expect(account.email).toBe(OLD_EMAIL);
+    expect(sentMessages().map(m => m.to)).toEqual([NEW_EMAIL]);
   });
 
   test('the notice shows both addresses, so the owner can see where mail went', async () => {

@@ -7,6 +7,7 @@ const { passwordProblems } = require('../auth/password-policy');
 
 const { requireApiLogin, requireApiRole } = require('../auth/api-guard');
 const { findUserById } = require('../users/store');
+const { requestEmailChange } = require('../account/email-change');
 
 const router = express.Router();
 
@@ -98,9 +99,15 @@ router.put('/api/profile', requireApiLogin, async (req, res, next) => {
     try {
       // The id comes from the session, never from the request body, so a
       // caller cannot aim this at someone else's account.
-      const updated = await updateUserContact(req.session.user.id, { name, email });
-      if (!updated) return res.status(404).json({ error: 'Your account could not be found.' });
-      return res.json(updated);
+      const current = await findUserById(req.session.user.id);
+      if (!current) return res.status(404).json({ error: 'Your account could not be found.' });
+      // aa-38 same as the profile page, a new address waits for its confirmation link
+      const pending = Boolean(current.email) && email !== current.email;
+      if (pending) {
+        await requestEmailChange(current, email, raw => `${req.protocol}://${req.get('host')}/profile/email/confirm/${raw}`);
+      }
+      const updated = await updateUserContact(current.id, { name, email: pending ? current.email : email });
+      return res.json(pending ? { ...updated, pendingEmail: email } : updated);
     } catch (err) {
       if (err instanceof DuplicateError) return res.status(409).json({ error: err.message });
       throw err;

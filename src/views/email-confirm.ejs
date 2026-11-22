@@ -1,0 +1,29 @@
+<%# aa-38 confirming a new email from the link sent to it %>
+<%- include('partials/head', { title: 'Confirm your email' }) %>
+  <div class="page--center">
+    <section class="card card--narrow login-card">
+      <%- include('partials/shield') %>
+      <% if (state === 'ask') { %>
+        <h1>Confirm your new email</h1>
+        <p>Use <strong><%= email %></strong> as the email address on your account?</p>
+        <form method="POST">
+          <input type="hidden" name="token" value="<%= token %>">
+          <button type="submit">Confirm this address</button>
+        </form>
+      <% } else if (state === 'done') { %>
+        <h1>Email address confirmed</h1>
+        <p role="status">Your account now uses <strong><%= email %></strong>.</p>
+        <p><a class="button-link" href="/profile">Go to your profile</a></p>
+      <% } else if (state === 'taken') { %>
+        <h1>That address is already in use</h1>
+        <p role="alert">Another account now uses this email, so your address was not changed. Try a different one from your profile.</p>
+        <p><a class="button-link" href="/profile/edit">Edit your profile</a></p>
+      <% } else { %>
+        <h1>This link no longer works</h1>
+        <p>Confirmation links work once and expire after a day, and a newer request replaces an older link.</p>
+        <p>Change your email again from your profile to get a new link.</p>
+        <p><a class="button-link" href="/profile/edit">Edit your profile</a></p>
+      <% } %>
+    </section>
+  </div>
+<%- include('partials/foot') %>

@@ -9,6 +9,7 @@ const { formToken, requireFormToken } = require('../auth/form-token');
 const { verifyPassword } = require('../auth/password');
 const { findEvents, countEvents } = require('../audit/log');
 const { formatStamp } = require('../reports/helpers');
+const { requestEmailChange, findEmailChange, confirmEmailChange } = require('./email-change');
 const {
   PUBLIC_RULES, MAX_PASSWORD_LENGTH, PASSWORD_HISTORY_LIMIT, passwordProblems,
 } = require('../auth/password-policy');
@@ -119,14 +120,42 @@ router.post('/profile', requireLogin, requireFormToken, loadProfile, async (req,
   }
 
   try {
-    const updated = await updateUserContact(req.profile.id, values);
-    renderProfile(req, res, updated, { success: 'Profile updated successfully.' });
+    // aa-38 a new address waits for its link, an account with none yet just takes it
+    const current = req.profile.email;
+    const pending = Boolean(current) && values.email !== current;
+    if (pending) {
+      await requestEmailChange(req.profile, values.email, raw => `${req.protocol}://${req.get('host')}/profile/email/confirm/${raw}`);
+    }
+    const updated = await updateUserContact(req.profile.id, { ...values, email: pending ? current : values.email });
+    renderProfile(req, res, updated, {
+      success: pending
+        ? `Profile updated. We sent a confirmation link to ${values.email}. Your email stays ${current} until you open it.`
+        : 'Profile updated successfully.',
+    });
   } catch (err) {
     if (err instanceof DuplicateError) {
       return renderProfile(req, res, req.profile, { editing: true, values, error: err.message, status: 409 });
     }
     next(err);
   }
+});
+
+// aa-38 the link from the new inbox, no sign-in needed, the token is the proof
+// GET only shows a button, so a mail scanner opening the link changes nothing
+router.get('/profile/email/confirm/:token', async (req, res, next) => {
+  try {
+    const change = await findEmailChange(req.params.token);
+    if (!change) return res.status(410).render('email-confirm', { state: 'expired' });
+    res.render('email-confirm', { state: 'ask', email: change.new_email, token: formToken(req) });
+  } catch (err) { next(err); }
+});
+
+router.post('/profile/email/confirm/:token', requireFormToken, async (req, res, next) => {
+  try {
+    const result = await confirmEmailChange(req.params.token);
+    if (result.reason) return res.status(result.reason === 'taken' ? 409 : 410).render('email-confirm', { state: result.reason });
+    res.render('email-confirm', { state: 'done', email: result.email });
+  } catch (err) { next(err); }
 });
 
 // ---- Change password (logged-in user) -------------------------------------
