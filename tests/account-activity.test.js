@@ -50,6 +50,7 @@ beforeEach(() => {
     if (sql.includes('FROM users WHERE id')) return [DRIVER, OTHER].filter(u => u.id === params[0]);
     if (sql.includes('FROM audit_events ae') && params.includes('login.succeeded')) return signIns;
     if (sql.includes('FROM audit_events ae')) return sql.includes('COUNT(*)') ? [{ total: rows.length }] : rows;
+    if (sql.includes('FROM email_changes')) return []; // aa-39 no email change waiting
     throw new Error(`Unexpected query: ${sql}`);
   });
 });

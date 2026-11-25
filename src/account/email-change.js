@@ -52,6 +52,24 @@ async function findEmailChange(rawToken) {
   return row;
 }
 
+/* aa-39 the account's waiting change, newest first, or null
+ * the time crosses as epoch ms, like the audit reader
+*/
+async function findPendingEmailChange(userId) {
+  const rows = await db.query(
+    'SELECT new_email, UNIX_TIMESTAMP(expires_at) * 1000 AS expires_ms FROM email_changes '
+      + 'WHERE user_id = ? AND used_at IS NULL AND expires_at > NOW() ORDER BY id DESC LIMIT 1',
+    [userId]
+  );
+  return rows[0] ? { email: rows[0].new_email, expiresAt: new Date(Number(rows[0].expires_ms)) } : null;
+}
+
+// spends every waiting link, returns true when there was one
+async function cancelEmailChange(userId) {
+  const result = await db.query('UPDATE email_changes SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [userId]);
+  return result.affectedRows > 0;
+}
+
 /* spends the link, then moves the account to the new address
  * returns { email } on success, { reason } when it can't happen
  * the old address gets the aa-25 notice, as before
@@ -75,4 +93,6 @@ async function confirmEmailChange(rawToken) {
   return { email: change.new_email };
 }
 
-module.exports = { requestEmailChange, findEmailChange, confirmEmailChange, LINK_HOURS };
+module.exports = {
+  requestEmailChange, findEmailChange, confirmEmailChange, findPendingEmailChange, cancelEmailChange, LINK_HOURS,
+};

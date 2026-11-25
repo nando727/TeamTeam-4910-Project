@@ -1,4 +1,5 @@
 // aa-38 a new email takes effect only from the link sent to that address
+// aa-39 and the profile shows the change while it waits
 import { createRequire } from 'node:module';
 import { beforeAll, beforeEach, afterEach, describe, test, expect, vi } from 'vitest';
 import request from 'supertest';
@@ -42,8 +43,13 @@ beforeEach(() => {
     }
     if (sql.startsWith('UPDATE users SET email')) { account.email = params[0]; return { affectedRows: 1 }; }
     if (sql.startsWith('UPDATE email_changes SET used_at = NOW() WHERE user_id')) {
-      changes.filter(c => c.user_id === params[0] && !c.used_at).forEach(c => { c.used_at = new Date(); });
-      return { affectedRows: 1 };
+      const waiting = changes.filter(c => c.user_id === params[0] && !c.used_at);
+      waiting.forEach(c => { c.used_at = new Date(); });
+      return { affectedRows: waiting.length };
+    }
+    if (sql.startsWith('SELECT new_email')) {
+      const row = changes.filter(c => c.user_id === params[0] && !c.used_at && c.expires_at > new Date()).pop();
+      return row ? [{ new_email: row.new_email, expires_ms: row.expires_at.getTime() }] : [];
     }
     if (sql.startsWith('INSERT INTO email_changes')) {
       const [user_id, new_email, token_hash, expires_at] = params;
@@ -178,5 +184,82 @@ describe('the JSON profile endpoint', () => {
     expect(res.body.pendingEmail).toBe(NEW);
     expect(account.email).toBe(OLD);
     expect(sentMessages().map(m => m.to)).toEqual([NEW]);
+  });
+});
+
+// aa-39 the profile shows a waiting change, and can resend or cancel it
+describe('a change waiting for confirmation', () => {
+  const profileToken = page => page.text.match(/name="token" value="([^"]+)"/)[1];
+
+  test('the profile shows the new address, when the link expires, and that the old one still applies', async () => {
+    const { agent, token } = await signedIn();
+    await agent.post('/profile').type('form').send({ token, name: USER.name, email: NEW }).expect(200);
+    const page = await agent.get('/profile').expect(200);
+
+    expect(page.text).toContain('Waiting for confirmation');
+    expect(page.text).toContain(NEW);
+    expect(page.text).toMatch(/by \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
+    expect(page.text).toContain(`your email stays ${OLD}`);
+    expect(page.text).toContain('action="/profile/email/resend"');
+    expect(page.text).toContain('action="/profile/email/cancel"');
+  });
+
+  test('nothing waiting, nothing shown', async () => {
+    const { agent } = await signedIn();
+    const page = await agent.get('/profile').expect(200);
+
+    expect(page.text).not.toContain('Waiting for confirmation');
+  });
+
+  test('an expired change is no longer shown', async () => {
+    const { agent, token } = await signedIn();
+    await agent.post('/profile').type('form').send({ token, name: USER.name, email: NEW }).expect(200);
+    changes[0].expires_at = new Date(Date.now() - 1000);
+
+    expect((await agent.get('/profile').expect(200)).text).not.toContain('Waiting for confirmation');
+  });
+
+  test('resend mails a new link and the old one stops working', async () => {
+    const { agent, token } = await signedIn();
+    await agent.post('/profile').type('form').send({ token, name: USER.name, email: NEW }).expect(200);
+    const firstLink = sentMessages()[0].text.match(/confirm\/([0-9a-f]{64})/)[1];
+    clearOutbox();
+
+    const page = await agent.post('/profile/email/resend').type('form').send({ token: profileToken(await agent.get('/profile')) }).expect(200);
+
+    expect(page.text).toContain(`We sent a new confirmation link to ${NEW}`);
+    expect(sentMessages().map(m => m.to)).toEqual([NEW]);
+    expect((await confirm(firstLink)).status).toBe(410);
+    const secondLink = sentMessages().find(m => m.to === NEW).text.match(/confirm\/([0-9a-f]{64})/)[1];
+    expect((await confirm(secondLink)).status).toBe(200);
+    expect(account.email).toBe(NEW);
+  });
+
+  test('cancel spends the link and keeps the old address', async () => {
+    const { agent, token } = await signedIn();
+    await agent.post('/profile').type('form').send({ token, name: USER.name, email: NEW }).expect(200);
+    const link = sentMessages()[0].text.match(/confirm\/([0-9a-f]{64})/)[1];
+
+    const page = await agent.post('/profile/email/cancel').type('form').send({ token: profileToken(await agent.get('/profile')) }).expect(200);
+
+    expect(page.text).toContain(`The email change was cancelled. Your email stays ${OLD}.`);
+    expect(page.text).not.toContain('Waiting for confirmation');
+    expect((await confirm(link)).status).toBe(410);
+    expect(account.email).toBe(OLD);
+  });
+
+  test('resend or cancel with nothing waiting says so and sends nothing', async () => {
+    const { agent } = await signedIn();
+    const token = profileToken(await agent.get('/profile'));
+
+    expect((await agent.post('/profile/email/resend').type('form').send({ token }).expect(409)).text)
+      .toContain('There is no email change waiting to be confirmed.');
+    await agent.post('/profile/email/cancel').type('form').send({ token }).expect(409);
+    expect(sentMessages()).toHaveLength(0);
+  });
+
+  test('signed out, resend and cancel go to the login page', async () => {
+    await request(app).post('/profile/email/resend').expect(302).expect('Location', '/login');
+    await request(app).post('/profile/email/cancel').expect(302).expect('Location', '/login');
   });
 });

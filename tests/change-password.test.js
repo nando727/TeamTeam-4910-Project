@@ -57,6 +57,7 @@ beforeEach(() => {
     if (sql.startsWith('UPDATE users SET sessions_valid_from')) return { affectedRows: 1 };
     if (sql.startsWith('SELECT UNIX_TIMESTAMP(sessions_valid_from)')) return [{ cutoff_ms: Date.now() }];
     if (sql.startsWith('SELECT sessions_valid_from')) return [{ revoked: 0 }];
+    if (sql.includes('FROM email_changes')) return []; // aa-39 no email change waiting
     throw new Error(`Unexpected query: ${sql}`);
   });
 });

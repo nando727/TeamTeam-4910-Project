@@ -28,6 +28,17 @@
       <dl class="details">
         <dt>Name</dt><dd><%= profile.name || '—' %></dd>
         <dt>Email</dt><dd><%= profile.email || '—' %></dd>
+        <% if (pending) { %>
+          <dt>New email</dt>
+          <dd class="pending-email">
+            <%= pending.email %> <span class="status-badge status-pending">Waiting for confirmation</span>
+            <p class="muted small cell-note">Open the link we sent to that address by <%= formatStamp(pending.expiresAt) %> UTC. Until then, your email stays <%= profile.email %>.</p>
+            <div class="button-row">
+              <form method="POST" action="/profile/email/resend"><input type="hidden" name="token" value="<%= token %>"><button type="submit" class="button--small">Resend link</button></form>
+              <form method="POST" action="/profile/email/cancel"><input type="hidden" name="token" value="<%= token %>"><button type="submit" class="button--small button--danger">Cancel change</button></form>
+            </div>
+          </dd>
+        <% } %>
         <dt>Phone</dt><dd><%= profile.phone || '—' %></dd>
         <dt>Username</dt><dd><%= profile.username %></dd>
         <dt>Role</dt><dd><span class="role-chip"><%= profile.role %></span></dd>

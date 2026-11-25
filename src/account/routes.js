@@ -9,7 +9,9 @@ const { formToken, requireFormToken } = require('../auth/form-token');
 const { verifyPassword } = require('../auth/password');
 const { findEvents, countEvents } = require('../audit/log');
 const { formatStamp } = require('../reports/helpers');
-const { requestEmailChange, findEmailChange, confirmEmailChange } = require('./email-change');
+const {
+  requestEmailChange, findEmailChange, confirmEmailChange, findPendingEmailChange, cancelEmailChange,
+} = require('./email-change');
 const {
   PUBLIC_RULES, MAX_PASSWORD_LENGTH, PASSWORD_HISTORY_LIMIT, passwordProblems,
 } = require('../auth/password-policy');
@@ -46,10 +48,12 @@ function requireLogin(req, res, next) {
   next();
 }
 
-function renderProfile(req, res, profile, { editing = false, values = null, error = null, success = null, status = 200 } = {}) {
+function renderProfile(req, res, profile, { editing = false, values = null, error = null, success = null, status = 200, pending = null } = {}) {
   return res.status(status).render('profile', {
     profile,
     editing,
+    pending,
+    formatStamp,
     values: values || { name: profile.name || '', email: profile.email || '', phone: profile.phone || '' },
     error,
     success,
@@ -66,8 +70,37 @@ async function loadProfile(req, res, next) {
   } catch (err) { next(err); }
 }
 
-router.get('/profile', requireLogin, loadProfile, (req, res) => {
-  renderProfile(req, res, req.profile);
+router.get('/profile', requireLogin, loadProfile, async (req, res, next) => {
+  try {
+    renderProfile(req, res, req.profile, { pending: await findPendingEmailChange(req.profile.id) });
+  } catch (err) { next(err); }
+});
+
+const confirmLink = req => raw => `${req.protocol}://${req.get('host')}/profile/email/confirm/${raw}`;
+
+// aa-39 a fresh link to the waiting address, the old one stops working
+router.post('/profile/email/resend', requireLogin, requireFormToken, loadProfile, async (req, res, next) => {
+  try {
+    const pending = await findPendingEmailChange(req.profile.id);
+    if (!pending) return renderProfile(req, res, req.profile, { error: 'There is no email change waiting to be confirmed.', status: 409 });
+    await requestEmailChange(req.profile, pending.email, confirmLink(req));
+    renderProfile(req, res, req.profile, {
+      pending: await findPendingEmailChange(req.profile.id),
+      success: `We sent a new confirmation link to ${pending.email}. Earlier links no longer work.`,
+    });
+  } catch (err) {
+    if (err instanceof DuplicateError) return renderProfile(req, res, req.profile, { error: err.message, status: 409 });
+    next(err);
+  }
+});
+
+router.post('/profile/email/cancel', requireLogin, requireFormToken, loadProfile, async (req, res, next) => {
+  try {
+    const cancelled = await cancelEmailChange(req.profile.id);
+    renderProfile(req, res, req.profile, cancelled
+      ? { success: `The email change was cancelled. Your email stays ${req.profile.email}.` }
+      : { error: 'There is no email change waiting to be confirmed.', status: 409 });
+  } catch (err) { next(err); }
 });
 
 /* aa-76 what an administrator changed on your own account, newest first
@@ -124,10 +157,11 @@ router.post('/profile', requireLogin, requireFormToken, loadProfile, async (req,
     const current = req.profile.email;
     const pending = Boolean(current) && values.email !== current;
     if (pending) {
-      await requestEmailChange(req.profile, values.email, raw => `${req.protocol}://${req.get('host')}/profile/email/confirm/${raw}`);
+      await requestEmailChange(req.profile, values.email, confirmLink(req));
     }
     const updated = await updateUserContact(req.profile.id, { ...values, email: pending ? current : values.email });
     renderProfile(req, res, updated, {
+      pending: pending ? await findPendingEmailChange(req.profile.id) : null,
       success: pending
         ? `Profile updated. We sent a confirmation link to ${values.email}. Your email stays ${current} until you open it.`
         : 'Profile updated successfully.',

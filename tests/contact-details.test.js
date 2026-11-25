@@ -41,6 +41,7 @@ beforeEach(() => {
       account = { ...account, name, email, phone };
       return { affectedRows: 1 };
     }
+    if (sql.includes('FROM email_changes')) return []; // aa-39 no email change waiting
     throw new Error(`Unexpected query: ${sql}`);
   });
 });
