@@ -1,5 +1,6 @@
 // aa-36 a phone number on the profile, optional
 // aa-37 the owner is emailed when their name or phone changes
+// aa-40, aa-41 the edit form saves or cancels
 import { createRequire } from 'node:module';
 import { beforeAll, beforeEach, afterEach, describe, test, expect, vi } from 'vitest';
 import request from 'supertest';
@@ -140,5 +141,34 @@ describe('aa-37 told when details change', () => {
 
     expect(detailNotices()).toHaveLength(0);
     expect(account.name).toBe('Dee D. Driver');
+  });
+});
+
+describe('aa-40 save, aa-41 cancel', () => {
+  test('the edit form offers Cancel as a plain link back to the profile, not a submit', async () => {
+    const { page } = await signedIn();
+
+    expect(page.text).toContain('<a class="button-link" href="/profile">Cancel</a>');
+    expect(page.text).toMatch(/<button type="submit">Save<\/button>/);
+  });
+
+  test('leaving through Cancel saves nothing, the profile shows the stored details', async () => {
+    const { agent } = await signedIn();
+    const profile = await agent.get('/profile').expect(200);
+
+    expect(updates).toHaveLength(0);
+    expect(profile.text).toContain(USER.name);
+    expect(profile.text).toContain(USER.phone);
+    expect(detailNotices()).toHaveLength(0);
+  });
+
+  test('Save stores the edits and says so', async () => {
+    const { agent, token } = await signedIn();
+    const page = await agent.post('/profile').type('form')
+      .send({ token, name: 'Dee D. Driver', email: USER.email, phone: USER.phone }).expect(200);
+
+    expect(updates).toHaveLength(1);
+    expect(page.text).toContain('Profile updated successfully.');
+    expect(page.text).toContain('Dee D. Driver');
   });
 });
