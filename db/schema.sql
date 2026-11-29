@@ -292,6 +292,15 @@ CREATE TABLE IF NOT EXISTS sponsor_point_rates (
   CHECK (points_per_dollar BETWEEN 1 AND 10000)
 );
 
+-- Preserve the original purchase and record a single cancellation/refund.
+CREATE TABLE IF NOT EXISTS purchase_cancellations (
+  purchase_id INT PRIMARY KEY,
+  refunded_points INT NOT NULL,
+  cancelled_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (purchase_id) REFERENCES purchases(id),
+  CHECK (refunded_points >= 0)
+);
+
 -- aa-58 audit rows can't be changed or deleted (see migration 025), keep this
 -- text the same as the migration
 DROP TRIGGER IF EXISTS audit_events_no_update;

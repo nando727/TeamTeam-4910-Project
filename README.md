@@ -1392,6 +1392,37 @@ Sponsor status) showing its details, the sponsor users who act for it, and its
 drivers with the points they hold there. The sponsor's own Organization page
 gained the same People section.
 
+## Purchase status and cancellation (DF-52, DF-55, DF-56, DF-58–DF-60)
+
+Apply `npm run db:migrate` to the intended database before running this version.
+Migration `029_purchase_cancellations.sql` adds cancellation records; it does not
+change existing purchases. No shared database migration runs as part of tests.
+
+Drivers open **My orders** and click a purchase to see its item, sponsor, original
+point cost, date, and status. **Placed** means recorded in this application;
+third-party fulfillment and shipping are not implemented (DF-53 is excluded).
+The history CSV also includes the status.
+
+A driver who still belongs to the sponsor can cancel within **24 hours** of the
+purchase. **Cancel purchase** opens a confirmation page; only **Confirm
+cancellation** performs the refund. Cancellation applies to the selected purchase
+line, including its full quantity, and restores all points spent to that sponsor's
+balance. The refund and cancellation are saved in one transaction. Repeated
+requests cannot refund the same purchase twice. Original purchase and point
+history records remain intact; the refund appears as a separate point adjustment.
+Existing sales/invoice totals still report original purchase amounts, including
+cancelled purchases; net refund reporting is outside this change.
+
+Unexpected checkout/cancellation failures direct the driver to check their orders
+and balance before retrying. An email failure after a committed purchase does not
+turn that successful purchase into a failure message.
+
+To check: make a purchase, open it from My orders, confirm cancellation, and verify
+the Cancelled status, full points refund, and refund history entry. An expired or
+already cancelled purchase cannot be cancelled again. Focused tests cover ownership,
+confirmation, the time limit, refunds, duplicate requests, and rollback on failure:
+`npm run test-run -- tests/purchase-cancellation.test.js tests/driver-cart.test.js`.
+
 ## Daylight and night (sprint 9)
 
 The header has a theme toggle. It defaults to the computer's own setting and

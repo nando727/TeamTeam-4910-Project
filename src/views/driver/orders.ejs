@@ -4,6 +4,7 @@
       <span class="eyebrow">Rewards</span>
       <h1>My orders</h1>
       <p class="lede">Everything you have bought with your points, newest first. Filter by sponsor or date, then download the same view as a CSV.</p>
+      <p class="muted small">Amounts show the original purchases, including cancelled purchases. Open a purchase to see its refund; refunded points also appear in My points.</p>
       <dl class="report-summary" aria-label="Orders shown">
         <% summary.forEach(item => { %>
           <div class="report-summary__item"><dt><%= item.label %></dt><dd><%= item.value %></dd></div>
@@ -81,7 +82,7 @@
             <% rows.forEach(row => { %>
               <tr>
                 <td class="nowrap"><%= formatStamp(row.purchasedAt) %></td>
-                <td class="cell-strong"><%= row.item %></td>
+                <td class="cell-strong"><a href="/driver/orders/<%= row.id %>"><%= row.item %></a><div class="muted small">Status: <%= row.cancelledAt ? 'Cancelled' : 'Placed' %></div></td>
                 <td><%= row.sponsorName %></td>
                 <td class="num"><%= dollars(row.amountCents) %></td>
                 <td class="num"><%= Number(row.points).toLocaleString('en-US') %></td>

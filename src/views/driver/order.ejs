@@ -1,0 +1,40 @@
+<%- include('../partials/head', { title: `Purchase #${order.id}` }) %>
+  <section class="card card--form">
+    <a class="back" href="/driver/orders">Back to my orders</a>
+    <h1>Purchase #<%= order.id %></h1>
+    <% if (notice) { %><p class="<%= notice.kind %>" role="status"><%= notice.text %></p><% } %>
+    <dl class="details">
+      <dt>Product</dt><dd><%= order.item %></dd>
+      <dt>Sponsor</dt><dd><%= order.sponsorName %></dd>
+      <dt>Purchased (UTC)</dt><dd><%= formatStamp(order.purchasedAt) %></dd>
+      <dt>Point cost</dt><dd><%= points(order.points) %></dd>
+      <dt>Dollar value</dt><dd><%= dollars(order.amountCents) %></dd>
+      <dt>Status</dt><dd><strong><%= order.cancelledAt ? 'Cancelled' : 'Placed' %></strong></dd>
+      <% if (order.cancelledAt) { %>
+        <dt>Cancelled (UTC)</dt><dd><%= formatStamp(order.cancelledAt) %></dd>
+        <dt>Points refunded</dt><dd><%= points(order.refundedPoints) %></dd>
+      <% } else { %>
+        <dt>Cancel before (UTC)</dt><dd><%= formatStamp(order.cancellationDeadline) %></dd>
+      <% } %>
+    </dl>
+    <p class="muted small">Placed means recorded in this app. Shipping and provider fulfillment are not tracked.</p>
+    <% if (reason) { %>
+      <p class="info"><%= reason %></p>
+    <% } else if (confirmCancellation) { %>
+      <div class="confirm-box" role="region" aria-labelledby="cancel-title">
+        <h2 id="cancel-title">Cancel this purchase?</h2>
+        <p>Cancel <strong><%= order.item %></strong> and refund <%= points(order.points) %> to your balance with <%= order.sponsorName %>?</p>
+        <div class="button-row">
+          <form method="POST" action="/driver/orders/<%= order.id %>/cancel" data-submit-once>
+            <input type="hidden" name="token" value="<%= token %>">
+            <input type="hidden" name="confirmation" value="<%= confirmation %>">
+            <button class="button--danger" type="submit">Confirm cancellation</button>
+          </form>
+          <a class="button-link" href="/driver/orders/<%= order.id %>">Keep purchase</a>
+        </div>
+      </div>
+    <% } else { %>
+      <a class="button-link" href="/driver/orders/<%= order.id %>/cancel">Cancel purchase</a>
+    <% } %>
+  </section>
+<%- include('../partials/foot') %>
