@@ -29,7 +29,7 @@ Vitest + supertest for automated tests.
 6. `npm run db:seed` — creates demo users (driver1 / sponsor1 / admin1)
 7. `npm run dev` — starts the app at http://localhost:3000
 
-Sessions expire after 30 minutes of inactivity (story 22204). Set
+Sessions expire after 30 minutes of inactivity (story AA-5). Set
 `SESSION_IDLE_MINUTES` in `.env` to change it — a small value such as `0.25`
 makes the timeout easy to demonstrate.
 
@@ -68,7 +68,7 @@ expires the row at the idle limit, and it is a bug: a visitor returning to an
 expired session would arrive with no session at all, which the site cannot tell
 apart from someone who was never signed in &mdash; so they would be dropped on
 the login page with no explanation, losing the "your session expired" message
-that story 22208 exists to provide. Rows are kept for `SESSION_ROW_HOURS`
+that story AA-6 exists to provide. Rows are kept for `SESSION_ROW_HOURS`
 (default 24), never less than two idle windows, and `sessionTimeout` stays the
 only thing that decides when a session is over.
 

@@ -1,4 +1,4 @@
-// Story AA-25 (22227): the other half of "tell the owner when the password
+// aa-37 the other half of "tell the owner when the password
 // changes". The password notice is only worth anything if the address it goes
 // to cannot be swapped in silence first.
 //
