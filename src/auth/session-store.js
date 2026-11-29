@@ -29,8 +29,8 @@ const DEFAULT_PRUNE_MINUTES = 60;
 // at the idle limit instead, a visitor coming back to an expired session would
 // arrive with no session at all, and the site cannot tell that apart from
 // someone who was never signed in — so they would be dropped on the login page
-// with no explanation, losing the "your session expired" message that story
-// 22208 exists to provide. Keeping the row means the expiry is explained.
+// with no explanation, losing the "your session expired" message that aa-6
+// exists to provide. Keeping the row means the expiry is explained.
 function rowLifetimeMs() {
   const hours = Number.parseFloat(process.env.SESSION_ROW_HOURS);
   const safe = Number.isFinite(hours) && hours > 0 ? hours : DEFAULT_ROW_HOURS;

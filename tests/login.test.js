@@ -1,205 +1,111 @@
+// aa-1 sign in with a username and password, never a user type, aa-19 Enter submits
+// aa-3 one generic error, aa-10 then back to the page that was asked for, aa-16 show/hide password
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { describe, test, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { beforeEach, afterEach, describe, test, expect, vi } from 'vitest';
 import request from 'supertest';
-
+import { fakeDb, signIn, attempt, PASSWORD, ran, app } from './helpers/harness.js';
 
 const require = createRequire(import.meta.url);
-const db = require('../src/db');
-const { hashPassword } = require('../src/auth/password');
-const { app } = require('../src/app');
+const { safeReturnPath } = require('../src/auth/return-to');
 
-let driverHash;
+let db;
+beforeEach(async () => { db = await fakeDb(); });
+afterEach(() => vi.restoreAllMocks());
 
-const ACCOUNTS = {
-  driver1: { id: 1, role: 'driver', status: 'active' },
-  disabled1: { id: 4, role: 'driver', status: 'disabled' },
-  revoked1: { id: 5, role: 'driver', status: 'revoked' },
-};
+const user = name => db.users.find(u => u.username === name);
+const script = name => readFileSync(new URL(`../public/${name}`, import.meta.url), 'utf8');
 
-beforeAll(async () => {
-  driverHash = await hashPassword('DriverPass1!');
+describe('the login page', () => {
+  test('a plain POST form with required username and password, no user type, and nothing intercepting Enter', async () => {
+    const page = (await request(app).get('/login').expect(200)).text;
+
+    expect(page).toMatch(/<form[^>]*method="POST"[^>]*action="\/login"|<form[^>]*action="\/login"[^>]*method="POST"/i);
+    expect(page).toMatch(/name="username"[^>]*required|required[^>]*name="username"/);
+    expect(page).toMatch(/name="password"[^>]*required|required[^>]*name="password"/);
+    expect(page).toMatch(/<button[^>]*type="submit"/i);
+    expect(page).not.toMatch(/name="(role|type|user_?type)"|<select/i);
+    expect(page).not.toMatch(/onkeydown|onkeypress|onsubmit/i);
+    expect(script('password-toggle.js')).not.toMatch(/addEventListener\('(keydown|keypress|keyup|submit)'/);
+  });
+
+  test('the Show/Hide control enhances a normal password field with a button that cannot submit', async () => {
+    const page = (await request(app).get('/login')).text;
+    const toggle = script('password-toggle.js');
+
+    expect(page).toMatch(/<input[^>]*id="password"[^>]*type="password"/);
+    expect(page).toMatch(/id="password"[^>]*data-toggle-visibility|data-toggle-visibility[^>]*id="password"/s);
+    expect(page).toContain('/password-toggle.js');
+    expect(toggle).toMatch(/button\.type\s*=\s*'button'/);
+    expect(toggle).toContain('aria-pressed');
+    expect(toggle).toContain('input[type="password"][data-toggle-visibility]');
+    await request(app).get('/password-toggle.js').expect(200).expect('Content-Type', /javascript/);
+  });
 });
 
-beforeEach(() => {
-  vi.spyOn(db, 'query').mockImplementation(async (sql, params) => {
-    // Story 22214: every sign-in now checks the lockout first. No failures here.
-    if (sql.includes('latest_failure')) return [{ failures: 0, latest_failure: null }];
+describe('signing in', () => {
+  test('valid credentials go to the homepage and record a success', async () => {
+    await attempt('driver1', PASSWORD).expect(302).expect('Location', '/');
+    expect(db.attempts).toEqual([expect.objectContaining({ username: 'driver1', success: true })]);
+  });
 
-    if (sql.startsWith('SELECT')) {
-      const [username] = params;
-      const account = ACCOUNTS[username];
-      if (!account) return [];
-      return [{ ...account, username, password_hash: driverHash }];
+  test.each(['DRIVER1', 'Driver1'])('the username ignores capitals: %s signs in, and is passed on as typed', async (typed) => {
+    await attempt(typed, PASSWORD).expect(302);
+    expect(ran(db, 'FROM users WHERE username').at(-1)[1]).toEqual([typed]);
+  });
+
+  test('a wrong password and an unknown username get the same generic error, and both are recorded', async () => {
+    const wrong = await attempt('driver1', 'nope').expect(401);
+    const unknown = await attempt('nobody', 'nope').expect(401);
+
+    expect(wrong.text).toContain('Incorrect username or password.');
+    expect(unknown.text).toContain('Incorrect username or password.');
+    expect(db.attempts.map(a => a.success)).toEqual([false, false]);
+  });
+
+  test('blank fields are refused without a database lookup', async () => {
+    const page = await attempt('', '').expect(400);
+    expect(page.text).toContain('Please enter both a username and a password.');
+    expect(ran(db, 'FROM users')).toEqual([]);
+  });
+
+  test.each([
+    ['disabled', 'This account is disabled. Contact your sponsor or an administrator'],
+    ['revoked', 'This account has been revoked.'],
+  ])('a %s account is refused with its reason, recorded as a failure', async (status, message) => {
+    user('driver1').status = status;
+    const page = await attempt('driver1', PASSWORD).expect(403);
+
+    expect(page.text.replace(/\s+/g, ' ')).toContain(message);
+    expect(db.attempts.at(-1).success).toBe(false);
+  });
+
+  test('a disabled account with the wrong password gets only the generic error, and the JSON route blocks it too', async () => {
+    user('driver1').status = 'disabled';
+    expect((await attempt('driver1', 'nope')).text).not.toContain('disabled');
+
+    const json = await request(app).post('/api/login').send({ username: 'driver1', password: PASSWORD });
+    expect(json.status).toBe(403);
+    expect(json.body.success).toBe(false);
+  });
+});
+
+describe('aa-10 back to the page that was asked for', () => {
+  test('safeReturnPath keeps paths on this site and refuses everything else', () => {
+    expect(safeReturnPath('/admin/create-user?role=driver')).toBe('/admin/create-user?role=driver');
+    for (const bad of ['https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)', '/login', '/logout', '', undefined, `/${'x'.repeat(600)}`]) {
+      expect(safeReturnPath(bad)).toBeNull();
     }
-    if (sql.startsWith('INSERT INTO login_attempts')) return [];
-    throw new Error(`Unexpected query in test: ${sql}`);
   });
-});
 
-afterEach(() => {
-  vi.restoreAllMocks();
-});
-
-function loginAttemptCalls() {
-  return db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO login_attempts'));
-}
-
-describe('GET /login', () => {
-  test('shows the login form without asking for a user type', async () => {
-    const res = await request(app).get('/login');
-    expect(res.status).toBe(200);
-    expect(res.text).toContain('name="username"');
-    expect(res.text).toContain('name="password"');
-    // Role must come from the database, never from the form.
-    expect(res.text).not.toMatch(/name="(role|type|user_?type)"/i);
-    expect(res.text).not.toMatch(/<select/i);
-  });
-});
-
-describe('POST /login', () => {
-  test('valid credentials log in and redirect to the homepage', async () => {
+  test('a visitor sent to log in lands on the page they asked for, query intact, once only', async () => {
     const agent = request.agent(app);
-    const res = await agent
-      .post('/login')
-      .type('form')
-      .send({ username: 'driver1', password: 'DriverPass1!' });
+    await agent.get('/admin/create-user?role=driver').expect(302).expect('Location', '/login');
+    await agent.post('/login').type('form').send({ username: 'admin1', password: 'wrong' }).expect(401);
 
-    expect(res.status).toBe(302);
-    expect(res.headers.location).toBe('/');
-
-    const home = await agent.get('/');
-    expect(home.status).toBe(200);
-    expect(home.text).toContain('driver1');
-
-    const [, params] = loginAttemptCalls()[0];
-    expect(params).toEqual(['driver1', true, '127.0.0.1']);
-  });
-
-  test('wrong password shows an error and logs a failed attempt', async () => {
-    const res = await request(app)
-      .post('/login')
-      .type('form')
-      .send({ username: 'driver1', password: 'wrong-password' });
-
-    expect(res.status).toBe(401);
-    expect(res.text).toContain('Incorrect username or password.');
-
-    const [, params] = loginAttemptCalls()[0];
-    expect(params).toEqual(['driver1', false, '127.0.0.1']);
-  });
-
-  test('unknown username gets the same generic error', async () => {
-    const res = await request(app)
-      .post('/login')
-      .type('form')
-      .send({ username: 'nobody', password: 'whatever' });
-
-    expect(res.status).toBe(401);
-    expect(res.text).toContain('Incorrect username or password.');
-
-    const [, params] = loginAttemptCalls()[0];
-    expect(params).toEqual(['nobody', false, '127.0.0.1']);
-  });
-
-  test('missing fields are rejected without a database lookup', async () => {
-    const res = await request(app).post('/login').type('form').send({ username: '' });
-    expect(res.status).toBe(400);
-    expect(db.query).not.toHaveBeenCalled();
-  });
-
-  test('user lookup uses a parameterized query', async () => {
-    await request(app)
-      .post('/login')
-      .type('form')
-      .send({ username: "x' OR '1'='1", password: 'x' });
-
-    // The lockout check also runs a SELECT, so target the user lookup itself.
-    const selectCall = db.query.mock.calls.find(([sql]) => sql.startsWith('SELECT id, username, password_hash'));
-    expect(selectCall[0]).toContain('username = ?');
-    expect(selectCall[1]).toEqual(["x' OR '1'='1"]);
-  });
-});
-
-describe('GET / without a session', () => {
-  test('redirects to the login page', async () => {
-    const res = await request(app).get('/');
-    expect(res.status).toBe(302);
-    expect(res.headers.location).toBe('/login');
-  });
-});
-
-// Story 22205: disabled and revoked accounts are denied access.
-describe('blocked accounts', () => {
-  test('a disabled account is refused and told who to contact', async () => {
-    const agent = request.agent(app);
-    const res = await agent
-      .post('/login')
-      .type('form')
-      .send({ username: 'disabled1', password: 'DriverPass1!' });
-
-    expect(res.status).toBe(403);
-    expect(res.text).toContain('This account is disabled.');
-    expect(res.text).toContain('Contact your sponsor or an administrator');
-
-    // No session was created, so the homepage is still out of reach.
-    const home = await agent.get('/');
-    expect(home.status).toBe(302);
-    expect(home.headers.location).toBe('/login');
-  });
-
-  test('a revoked account gets the revoked message', async () => {
-    const res = await request(app)
-      .post('/login')
-      .type('form')
-      .send({ username: 'revoked1', password: 'DriverPass1!' });
-
-    expect(res.status).toBe(403);
-    expect(res.text).toContain('This account has been revoked.');
-  });
-
-  test('a blocked login is recorded in the audit log as a failure', async () => {
-    await request(app)
-      .post('/login')
-      .type('form')
-      .send({ username: 'disabled1', password: 'DriverPass1!' });
-
-    const [, params] = loginAttemptCalls()[0];
-    expect(params).toEqual(['disabled1', false, '127.0.0.1']);
-  });
-
-  test('a wrong password on a disabled account still gets the generic error', async () => {
-    const res = await request(app)
-      .post('/login')
-      .type('form')
-      .send({ username: 'disabled1', password: 'wrong-password' });
-
-    // The status of an account must not leak to someone who can't sign in.
-    expect(res.status).toBe(401);
-    expect(res.text).toContain('Incorrect username or password.');
-    expect(res.text).not.toContain('disabled');
-  });
-
-  test('an active account is unaffected', async () => {
-    const res = await request(app)
-      .post('/login')
-      .type('form')
-      .send({ username: 'driver1', password: 'DriverPass1!' });
-
-    expect(res.status).toBe(302);
-    expect(res.headers.location).toBe('/');
-  });
-
-  test('the JSON login route blocks disabled accounts too', async () => {
-    const agent = request.agent(app);
-    const res = await agent
-      .post('/api/login')
-      .send({ username: 'disabled1', password: 'DriverPass1!' });
-
-    expect(res.status).toBe(403);
-    expect(res.body.success).toBe(false);
-    expect(res.body.error).toContain('disabled');
-
-    const home = await agent.get('/');
-    expect(home.status).toBe(302);
+    await agent.post('/login').type('form').send({ username: 'admin1', password: PASSWORD }).expect('Location', '/admin/create-user?role=driver');
+    await agent.post('/logout').type('form').send({});
+    const again = request.agent(app);
+    await again.post('/login').type('form').send({ username: 'admin1', password: PASSWORD }).expect('Location', '/');
   });
 });

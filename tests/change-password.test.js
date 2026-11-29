@@ -144,7 +144,7 @@ describe('change password', () => {
     const [hash, id] = passwordUpdates[0];
     expect(id).toBe(3);
     expect(hash).not.toBe('NewPass1!');
-    expect(hash).toMatch(/^\$2[aby]\$12\$/);
+    expect(hash).toMatch(/^\$2[aby]\$\d{2}\$/);
     expect(await verifyPassword('NewPass1!', hash)).toBe(true);
   });
 

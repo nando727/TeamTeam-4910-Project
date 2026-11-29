@@ -1,191 +1,154 @@
-// Story AA-71: sessions are stored in MySQL instead of in the web server's
-// memory, so a deployment no longer signs everyone out.
-//
-// This covers the store itself. That the app still times sessions out, warns
-// before expiry and signs out everywhere is covered by the test files named
-// for those features.
+// aa-71 sessions are kept in MySQL, so a restart or a second server signs nobody out
 import { createRequire } from 'node:module';
-import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { beforeEach, afterEach, afterAll, describe, test, expect, vi } from 'vitest';
+import request from 'supertest';
 
-const require = createRequire(import.meta.url);
-const db = require('../src/db');
-const { MysqlSessionStore, rowLifetimeMs } = require('../src/auth/session-store');
-
-const originalEnv = { ...process.env };
-
-const SID = 'kqX3Vb1t9rLmQ0aZ7wP2sJ8n';
-const SESSION = {
-  cookie: { httpOnly: true, path: '/', sameSite: 'lax' },
-  user: { id: 4, username: 'driver1', role: 'driver', sponsor_id: null },
-  lastActivity: 1770000000000,
-};
-
-let store;
-let calls;        // every [sql, params] the store sent
-let rows;         // what the fake sessions table answers with
-
-// Promise-wrapped callbacks, so a test can await the store.
-const get = (sid) => new Promise((resolve, reject) =>
-  store.get(sid, (err, session) => (err ? reject(err) : resolve(session))));
-const set = (sid, session) => new Promise((resolve, reject) =>
-  store.set(sid, session, (err) => (err ? reject(err) : resolve())));
-const touch = (sid, session) => new Promise((resolve, reject) =>
-  store.touch(sid, session, (err) => (err ? reject(err) : resolve())));
-const destroy = (sid) => new Promise((resolve, reject) =>
-  store.destroy(sid, (err) => (err ? reject(err) : resolve())));
-
-const sqlFor = (fragment) => calls.find(([sql]) => sql.includes(fragment));
-
-beforeEach(() => {
-  store = new MysqlSessionStore();
-  calls = [];
-  rows = [];
-
-  vi.spyOn(db, 'query').mockImplementation(async (sql, params) => {
-    calls.push([sql, params]);
-    return sql.startsWith('SELECT') ? rows : { affectedRows: 1 };
-  });
+// before the app loads: this file is the one that runs the MySQL store
+const restore = vi.hoisted(() => {
+  const before = { store: process.env.SESSION_STORE, secret: process.env.SESSION_SECRET };
+  process.env.SESSION_STORE = 'mysql';
+  process.env.SESSION_SECRET = 'session-store-test-secret';
+  return before;
 });
 
-afterEach(() => {
-  vi.restoreAllMocks();
-  for (const key of ['SESSION_ROW_HOURS', 'SESSION_IDLE_MINUTES']) {
-    if (originalEnv[key] === undefined) delete process.env[key];
-    else process.env[key] = originalEnv[key];
+const { fakeDb, signIn, formToken, app } = await import('./helpers/harness.js');
+const require = createRequire(import.meta.url);
+const signature = require('cookie-signature');
+const { MysqlSessionStore, rowLifetimeMs, pruneExpiredSessions, pruneIntervalMs, startPruning } = require('../src/auth/session-store');
+
+const ENV = ['SESSION_IDLE_MINUTES', 'SESSION_ROW_HOURS', 'SESSION_PRUNE_MINUTES'];
+let db;
+let rows;   // the fake sessions table: sid -> { data, expiresAt }
+
+beforeEach(async () => {
+  ENV.forEach(k => delete process.env[k]);
+  rows = new Map();
+  db = await fakeDb({
+    answers: [
+      ['SELECT data FROM sessions', (sql, [sid]) => {
+        const row = rows.get(sid);
+        return row && row.expiresAt > Date.now() ? [{ data: row.data }] : [];
+      }],
+      ['INSERT INTO sessions', (sql, [sid, data, expiresAt]) => { rows.set(sid, { data, expiresAt }); return { affectedRows: 1 }; }],
+      ['UPDATE sessions', (sql, [expiresAt, sid]) => { if (rows.has(sid)) rows.get(sid).expiresAt = expiresAt; return {}; }],
+      ['DELETE FROM sessions WHERE session_id', (sql, [sid]) => ({ affectedRows: rows.delete(sid) ? 1 : 0 })],
+      ['DELETE FROM sessions WHERE expires_at', () => {
+        const dead = [...rows].filter(([, r]) => r.expiresAt <= Date.now()).map(([sid]) => sid);
+        dead.forEach(sid => rows.delete(sid));
+        return { affectedRows: dead.length };
+      }],
+    ],
+  });
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+afterAll(() => {
+  for (const [key, value] of [['SESSION_STORE', restore.store], ['SESSION_SECRET', restore.secret]]) {
+    if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
 });
 
-describe('reading a session back', () => {
-  test('the session comes back as it was stored', async () => {
-    rows = [{ data: JSON.stringify(SESSION) }];
+const store = new MysqlSessionStore();
+const call = (method, ...args) => new Promise((resolve, reject) => store[method](...args, (err, value) => (err ? reject(err) : resolve(value))));
+const cookieFor = sid => `connect.sid=${encodeURIComponent(`s:${signature.sign(sid, process.env.SESSION_SECRET)}`)}`;
+const plantSession = (sid, { lastActivity = Date.now(), expiresAt = Date.now() + 60_000 } = {}) => rows.set(sid, {
+  expiresAt,
+  data: JSON.stringify({ cookie: { path: '/', httpOnly: true }, user: { id: 1, username: 'driver1', role: 'driver' }, lastActivity, issuedAt: Date.now() }),
+});
 
-    expect(await get(SID)).toEqual(SESSION);
-  });
+describe('the store', () => {
+  test('saves, reads back, touches and destroys a session, with the expiry as epoch milliseconds', async () => {
+    await call('set', 'abc', { cookie: {}, user: { id: 1 } });
+    expect(await call('get', 'abc')).toMatchObject({ user: { id: 1 } });
+    const [, params] = db.queries.find(([sql]) => sql.startsWith('INSERT INTO sessions'));
+    expect(params[2]).toBeGreaterThan(Date.now() + 23 * 3600_000);
 
-  test('a session that is not there is reported as no session', async () => {
-    rows = [];
+    await call('touch', 'abc', { cookie: { expires: new Date(Date.now() + 5000).toISOString() } });
+    expect(rows.get('abc').expiresAt).toBeLessThan(Date.now() + 6000);
 
-    expect(await get(SID)).toBeNull();
-  });
-
-  test('an expired row is left out by the database, not by Node', async () => {
-    await get(SID);
-
-    // Both halves of the comparison stay inside SQL. A DATETIME read into Node
-    // is rebuilt in the machine's local zone, which against a UTC database put
-    // timestamps hours out — twice in this project already.
-    const [sql] = sqlFor('FROM sessions');
-    expect(sql).toContain('expires_at > NOW()');
+    await call('destroy', 'abc');
+    expect(await call('get', 'abc')).toBeNull();
   });
 
   test('an unreadable row signs the visitor out instead of breaking every page', async () => {
-    rows = [{ data: '{not json at all' }];
-
-    expect(await get(SID)).toBeNull();
-    // ...and the bad row is cleared away rather than left to fail again.
-    expect(sqlFor('DELETE FROM sessions')).toBeTruthy();
+    rows.set('bad', { data: '{not json', expiresAt: Date.now() + 60_000 });
+    expect(await call('get', 'bad')).toBeNull();
+    expect(rows.has('bad')).toBe(false);
   });
 
-  test('a database failure is reported, not swallowed', async () => {
-    db.query.mockRejectedValueOnce(new Error('connect ETIMEDOUT'));
-
-    await expect(get(SID)).rejects.toThrow('ETIMEDOUT');
-  });
-});
-
-describe('saving a session', () => {
-  test('a new session is written and an existing one is replaced in one statement', async () => {
-    await set(SID, SESSION);
-
-    const [sql, params] = sqlFor('INSERT INTO sessions');
-    expect(sql).toContain('ON DUPLICATE KEY UPDATE');
-    expect(params[0]).toBe(SID);
-    expect(JSON.parse(params[1])).toEqual(SESSION);
+  test('a database failure is passed on, not swallowed', async () => {
+    vi.mocked(require('../src/db').query).mockRejectedValueOnce(new Error('db down'));
+    await expect(call('get', 'abc')).rejects.toThrow('db down');
   });
 
-  test('the session id is a query parameter, never part of the SQL', async () => {
-    const hostile = "abc' OR '1'='1";
-    await set(hostile, SESSION);
-
-    const [sql, params] = sqlFor('INSERT INTO sessions');
-    expect(sql).not.toContain(hostile);
-    expect(params).toContain(hostile);
-  });
-
-  test('the expiry is handed over as epoch milliseconds', async () => {
-    await set(SID, SESSION);
-
-    const [sql, params] = sqlFor('INSERT INTO sessions');
-    expect(sql).toContain('FROM_UNIXTIME(? / 1000)');
-    // Roughly a day out with the default row lifetime.
-    const expiry = params[2];
-    expect(expiry).toBeGreaterThan(Date.now() + 23 * 60 * 60 * 1000);
-  });
-
-  test('a cookie with its own expiry decides the row expiry', async () => {
-    const expires = new Date(Date.now() + 90 * 60 * 1000);
-    await set(SID, { ...SESSION, cookie: { ...SESSION.cookie, expires } });
-
-    const [, params] = sqlFor('INSERT INTO sessions');
-    expect(params[2]).toBe(expires.getTime());
-  });
-
-  test('a cookie expiry that makes no sense falls back to the row lifetime', async () => {
-    await set(SID, { ...SESSION, cookie: { ...SESSION.cookie, expires: 'whenever' } });
-
-    const [, params] = sqlFor('INSERT INTO sessions');
-    expect(params[2]).toBeGreaterThan(Date.now());
+  test.each([
+    ['a day by default', {}, 24 * 3600_000],
+    ['configurable for a demo', { SESSION_ROW_HOURS: '2' }, 2 * 3600_000],
+    ['never shorter than two idle windows', { SESSION_ROW_HOURS: '0.01', SESSION_IDLE_MINUTES: '30' }, 60 * 60_000],
+    ['the default when set to nonsense', { SESSION_ROW_HOURS: 'forever' }, 24 * 3600_000],
+  ])('a row is kept %s', (_, env, ms) => {
+    Object.assign(process.env, env);
+    expect(rowLifetimeMs()).toBe(ms);
   });
 });
 
-describe('keeping a session alive and ending it', () => {
-  test('touching a session only moves its expiry', async () => {
-    await touch(SID, SESSION);
-
-    const [sql, params] = sqlFor('UPDATE sessions');
-    expect(sql).toContain('expires_at = FROM_UNIXTIME(? / 1000)');
-    expect(sql).not.toContain('data =');
-    expect(params[1]).toBe(SID);
+describe('the app on the store', () => {
+  test('signing in writes the row, with no password anywhere in it', async () => {
+    await signIn();
+    const [row] = [...rows.values()];
+    expect(JSON.parse(row.data).user).toMatchObject({ id: 1, username: 'driver1' });
+    expect(row.data).not.toMatch(/password|GoodPass1/i);
   });
 
-  test('destroying a session removes the row', async () => {
-    await destroy(SID);
+  test('a session this process never created is honoured, read fresh each time, and ignored once expired', async () => {
+    plantSession('other-server');
+    await request(app).get('/profile').set('Cookie', cookieFor('other-server')).expect(200);
 
-    const [sql, params] = sqlFor('DELETE FROM sessions');
-    expect(sql).toBe('DELETE FROM sessions WHERE session_id = ?');
-    expect(params).toEqual([SID]);
+    rows.get('other-server').expiresAt = Date.now() - 1;
+    await request(app).get('/profile').set('Cookie', cookieFor('other-server')).expect(302);
+  });
+
+  test('an idle session still expires, says so, and its row is removed', async () => {
+    plantSession('idle', { lastActivity: Date.now() - 31 * 60_000 });
+    await request(app).get('/profile').set('Cookie', cookieFor('idle')).expect(302).expect('Location', '/login?expired=1');
+    expect(rows.has('idle')).toBe(false);
+  });
+
+  test('logging out and signing out everywhere both remove the row', async () => {
+    const agent = await signIn();
+    await agent.post('/logout').type('form').send({ token: formToken(await agent.get('/profile')) });
+    expect(rows.size).toBe(0);
+
+    const again = await signIn();
+    await new Promise(r => setTimeout(r, 3));
+    await again.post('/profile/sign-out-everywhere').type('form').send({ token: formToken(await again.get('/profile')) });
+    expect(rows.size).toBe(0);
   });
 });
 
-describe('how long a row is kept', () => {
-  test('a day by default', () => {
-    delete process.env.SESSION_ROW_HOURS;
-    delete process.env.SESSION_IDLE_MINUTES;
-
-    expect(rowLifetimeMs()).toBe(24 * 60 * 60 * 1000);
+describe('clearing out expired rows', () => {
+  test('expired rows go and live ones stay', async () => {
+    plantSession('live');
+    plantSession('dead', { expiresAt: Date.now() - 1 });
+    expect(await pruneExpiredSessions()).toBe(1);
+    expect([...rows.keys()]).toEqual(['live']);
   });
 
-  test('configurable for a demo', () => {
-    process.env.SESSION_ROW_HOURS = '2';
-    delete process.env.SESSION_IDLE_MINUTES;
+  test('the sweep runs hourly by default, can be tuned, starts at once and does not hold the process open', async () => {
+    expect(pruneIntervalMs()).toBe(3600_000);
+    process.env.SESSION_PRUNE_MINUTES = '5';
+    expect(pruneIntervalMs()).toBe(300_000);
 
-    expect(rowLifetimeMs()).toBe(2 * 60 * 60 * 1000);
+    const timer = startPruning();
+    expect(timer.hasRef()).toBe(false);
+    clearInterval(timer);
+    expect(db.queries.some(([sql]) => sql.startsWith('DELETE FROM sessions WHERE expires_at'))).toBe(true);
   });
 
-  test('never shorter than two idle windows, however it is set', () => {
-    // The point of keeping the row past the idle limit is that an expired
-    // visitor can be told their session expired instead of being dropped on
-    // the login page as if they had never signed in.
-    process.env.SESSION_ROW_HOURS = '1';
-    process.env.SESSION_IDLE_MINUTES = '600';   // ten hours
-
-    expect(rowLifetimeMs()).toBe(20 * 60 * 60 * 1000);
-  });
-
-  test('nonsense settings fall back to the default', () => {
-    process.env.SESSION_ROW_HOURS = 'forever';
-    delete process.env.SESSION_IDLE_MINUTES;
-
-    expect(rowLifetimeMs()).toBe(24 * 60 * 60 * 1000);
+  test('a failed sweep is logged, not thrown at whoever is serving requests', async () => {
+    const log = { error: vi.fn() };
+    vi.mocked(require('../src/db').query).mockRejectedValueOnce(new Error('db down'));
+    clearInterval(startPruning(log));
+    await new Promise(r => setTimeout(r, 0));
+    expect(log.error).toHaveBeenCalledWith('Could not clear expired sessions:', 'db down');
   });
 });

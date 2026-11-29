@@ -1,10 +1,10 @@
-// Story 22204: a session dies after a period of inactivity, so an unattended
+// aa-5 a session dies after a period of inactivity, so an unattended
 // browser can't be used to reach someone's account.
 //
 // The server is authoritative here rather than the cookie. A cookie maxAge
 // would make the browser drop the cookie silently, leaving no way to tell an
 // expired session apart from a visitor who was never signed in — which is what
-// story 22208 has to explain. Instead the session carries a lastActivity
+// aa-6 has to explain. Instead the session carries a lastActivity
 // timestamp that this middleware checks.
 
 const DEFAULT_IDLE_MINUTES = 30;

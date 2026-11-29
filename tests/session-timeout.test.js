@@ -1,151 +1,119 @@
-// Story 22204: sessions expire after inactivity.
-// Story 22208: the login page explains why you were signed out.
+// aa-5 an idle session expires, aa-6 the login page says why
+// aa-12 signed-in pages warn before expiry and can keep the session alive
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { describe, test, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { beforeEach, afterEach, describe, test, expect, vi } from 'vitest';
 import request from 'supertest';
+import { fakeDb, signIn, app } from './helpers/harness.js';
 
 const require = createRequire(import.meta.url);
-const db = require('../src/db');
-const { hashPassword } = require('../src/auth/password');
-const { app } = require('../src/app');
+const { idleLimitMs, warningLeadMs } = require('../src/auth/session-timeout');
 
-let driverHash;
-const originalIdle = process.env.SESSION_IDLE_MINUTES;
+const ENV = ['SESSION_IDLE_MINUTES', 'SESSION_WARNING_MINUTES'];
+const saved = Object.fromEntries(ENV.map(k => [k, process.env[k]]));
+// the clock is faked, never waited on: these used to sleep and failed under load
+const later = ms => vi.setSystemTime(Date.now() + ms);
+const MINUTE = 60_000;
 
-// 0.002 minutes = 120ms, short enough to wait out in a test.
-const SHORT_MS = 120;
-const SHORT_MINUTES = String(SHORT_MS / 60000);
-
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-beforeAll(async () => {
-  driverHash = await hashPassword('DriverPass1!');
+beforeEach(async () => {
+  ENV.forEach(k => delete process.env[k]);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  await fakeDb();
 });
-
-beforeEach(() => {
-  vi.spyOn(db, 'query').mockImplementation(async (sql, params) => {
-    // Story 22214: every sign-in now checks the lockout first. No failures here.
-    if (sql.includes('latest_failure')) return [{ failures: 0, latest_failure: null }];
-
-    if (sql.startsWith('SELECT')) {
-      const [username] = params;
-      if (username !== 'driver1') return [];
-      return [{ id: 1, username: 'driver1', password_hash: driverHash, role: 'driver', status: 'active' }];
-    }
-    if (sql.startsWith('INSERT INTO login_attempts')) return [];
-    throw new Error(`Unexpected query in test: ${sql}`);
-  });
-});
-
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
-  if (originalIdle === undefined) delete process.env.SESSION_IDLE_MINUTES;
-  else process.env.SESSION_IDLE_MINUTES = originalIdle;
+  ENV.forEach(k => (saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k])));
 });
 
-async function signIn() {
-  const agent = request.agent(app);
-  const res = await agent.post('/login').type('form').send({
-    username: 'driver1',
-    password: 'DriverPass1!',
-  });
-  expect(res.status).toBe(302);
-  return agent;
-}
-
-describe('session expiry (22204)', () => {
-  test('an active session keeps working', async () => {
-    process.env.SESSION_IDLE_MINUTES = SHORT_MINUTES;
+describe('aa-5 idle expiry', () => {
+  test('activity slides the 30 minute window, so a busy user stays signed in', async () => {
     const agent = await signIn();
-
-    const res = await agent.get('/');
-    expect(res.status).toBe(200);
-  });
-
-  test('a session left idle past the limit is signed out', async () => {
-    process.env.SESSION_IDLE_MINUTES = SHORT_MINUTES;
-    const agent = await signIn();
-    await wait(SHORT_MS * 2);
-
-    const res = await agent.get('/');
-    expect(res.status).toBe(302);
-    expect(res.headers.location).toBe('/login?expired=1');
-  });
-
-  test('activity slides the window, so a busy user stays signed in', async () => {
-    process.env.SESSION_IDLE_MINUTES = SHORT_MINUTES;
-    const agent = await signIn();
-
-    // Three requests, each within the window but together well past it.
     for (let i = 0; i < 3; i += 1) {
-      await wait(SHORT_MS * 0.6);
-      const res = await agent.get('/');
-      expect(res.status).toBe(200);
+      later(20 * MINUTE);
+      await agent.get('/profile').expect(200);
     }
   });
 
-  test('the expired session is destroyed, not just redirected', async () => {
-    process.env.SESSION_IDLE_MINUTES = SHORT_MINUTES;
+  test('past the limit the session is destroyed: a page goes to the login page once, then as a stranger', async () => {
     const agent = await signIn();
-    await wait(SHORT_MS * 2);
+    later(31 * MINUTE);
 
-    await agent.get('/');
-    // The same cookie on a later request is now an anonymous visitor:
-    // plain /login, with no repeat of the expiry explanation.
-    const res = await agent.get('/');
-    expect(res.status).toBe(302);
-    expect(res.headers.location).toBe('/login');
+    await agent.get('/profile').expect(302).expect('Location', '/login?expired=1');
+    await agent.get('/profile').expect(302).expect('Location', '/login');
   });
 
-  test('an API request after the limit gets JSON, not a redirect', async () => {
-    process.env.SESSION_IDLE_MINUTES = SHORT_MINUTES;
+  test('an API request past the limit gets JSON, not a redirect', async () => {
     const agent = await signIn();
-    await wait(SHORT_MS * 2);
+    later(31 * MINUTE);
 
-    const res = await agent.get('/api/profile');
-    expect(res.status).toBe(401);
+    const res = await agent.get('/api/profile').expect(401);
     expect(res.body.error).toContain('expired');
   });
+});
 
-  test('the default window is 30 minutes, so a normal session survives', async () => {
-    delete process.env.SESSION_IDLE_MINUTES;
-    const agent = await signIn();
-    await wait(150);
+describe('aa-6 the login page explains', () => {
+  test.each([['30', '30 minutes'], ['0.25', '15 seconds']])('an idle window of %s minutes reads "%s"', async (minutes, label) => {
+    process.env.SESSION_IDLE_MINUTES = minutes;
+    const page = await request(app).get('/login?expired=1').expect(200);
+    expect(page.text).toContain(`You were signed out after ${label} of inactivity.`);
+  });
 
-    const res = await agent.get('/');
-    expect(res.status).toBe(200);
+  test('a normal visit shows no explanation', async () => {
+    expect((await request(app).get('/login')).text).not.toContain('signed out after');
   });
 });
 
-describe('expiry explanation (22208)', () => {
-  test('the login page explains the sign-out and names the window', async () => {
-    process.env.SESSION_IDLE_MINUTES = '30';
-    const res = await request(app).get('/login?expired=1');
+describe('aa-12 the warning and keep-alive', () => {
+  test('signed-in pages carry the timings and the script, signed-out pages neither', async () => {
+    const page = await (await signIn()).get('/profile');
+    const remaining = Number(page.text.match(/data-session-remaining="(\d+)"/)[1]);
 
-    expect(res.status).toBe(200);
-    expect(res.text).toContain('You were signed out after 30 minutes of inactivity.');
-    expect(res.text).toContain('Please log in again.');
+    expect(remaining).toBe(30 * MINUTE);
+    expect(page.text).toContain(`data-session-warning="${5 * MINUTE}"`);
+    expect(page.text).toContain('/session-warning.js');
+    const login = (await request(app).get('/login')).text;
+    expect(login).not.toContain('data-session-remaining');
+    expect(login).not.toContain('/session-warning.js');
   });
 
-  test('the explanation reflects a shorter configured window', async () => {
-    process.env.SESSION_IDLE_MINUTES = '0.25';
-    const res = await request(app).get('/login?expired=1');
-    expect(res.text).toContain('15 seconds of inactivity');
+  test.each([
+    ['defaults to 5 minutes', {}, 5 * MINUTE],
+    ['can be configured', { SESSION_WARNING_MINUTES: '2' }, 2 * MINUTE],
+    ['never exceeds half the idle window', { SESSION_IDLE_MINUTES: '1', SESSION_WARNING_MINUTES: '5' }, MINUTE / 2],
+    ['falls back on nonsense', { SESSION_WARNING_MINUTES: 'soon' }, 5 * MINUTE],
+  ])('the warning lead %s', (_, env, lead) => {
+    Object.assign(process.env, env);
+    expect(warningLeadMs()).toBe(lead);
   });
 
-  test('a normal visit to the login page shows no explanation', async () => {
-    const res = await request(app).get('/login');
-    expect(res.status).toBe(200);
-    expect(res.text).not.toContain('signed out after');
-  });
-
-  test('an expired user who follows the redirect sees the explanation', async () => {
-    process.env.SESSION_IDLE_MINUTES = SHORT_MINUTES;
+  test('keep-alive extends the session and reports the new window', async () => {
     const agent = await signIn();
-    await wait(SHORT_MS * 2);
+    later(25 * MINUTE);
 
-    const redirect = await agent.get('/');
-    const res = await agent.get(redirect.headers.location);
-    expect(res.text).toContain('signed out after');
+    const res = await agent.post('/session/keep-alive').expect(200);
+    expect(res.body).toMatchObject({ remainingMs: idleLimitMs(), warningMs: warningLeadMs() });
+    later(25 * MINUTE);
+    await agent.get('/profile').expect(200);
+  });
+
+  test('an expired session cannot be revived, and a signed-out visitor gets 401 not a redirect', async () => {
+    const agent = await signIn();
+    later(31 * MINUTE);
+
+    expect((await agent.post('/session/keep-alive').expect(401)).body.error).toMatch(/expired/i);
+    await request(app).post('/session/keep-alive').expect(401);
+  });
+
+  test('the script takes its timings from the page, asks the server, and is accessible', () => {
+    const script = readFileSync(new URL('../public/session-warning.js', import.meta.url), 'utf8');
+
+    expect(script).toContain('data-session-remaining');
+    expect(script).not.toMatch(/\b(5|30)\s*\*\s*60\s*\*\s*1000\b/);
+    expect(script).toContain('/session/keep-alive');
+    expect(script).toContain("credentials: 'same-origin'");
+    expect(script).toMatch(/if \(!Number\.isFinite\(remainingMs\)/);
+    expect(script).toContain("'alertdialog'");
+    expect(script).toMatch(/<button type="button"/);
   });
 });

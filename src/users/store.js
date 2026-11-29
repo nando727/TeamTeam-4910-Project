@@ -437,7 +437,7 @@ async function updateUserContact(id, { name, email, phone }) {
 
   const updated = await findUserById(id);
 
-  // Story AA-25 (22227): a changed address is announced to the address being
+  // aa-37 a changed address is announced to the address being
   // replaced, so the password notice cannot be routed away from the owner in
   // silence first. See src/auth/contact-notice.js.
   //

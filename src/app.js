@@ -80,7 +80,7 @@ app.use(
   })
 );
 
-// Story 22204: expire idle sessions before anything else reads req.session.user.
+// aa-5 expire idle sessions before anything else reads req.session.user.
 app.use(sessionTimeout);
 
 // Backlog AA-13: and refuse sessions the account has signed out everywhere.

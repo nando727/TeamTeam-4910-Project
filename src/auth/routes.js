@@ -54,7 +54,7 @@ const SIGNED_OUT_REASONS = {
 
 router.get('/login', (req, res) => {
   if (req.session.user) return res.redirect('/');
-  // Story 22208: say why they were signed out instead of showing a bare form.
+  // aa-6 say why they were signed out instead of showing a bare form.
   let notice = null;
   if (req.query.expired) {
     notice = `You were signed out after ${idleLimitLabel()} of inactivity. Please log in again.`;
