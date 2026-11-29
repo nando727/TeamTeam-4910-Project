@@ -1,5 +1,6 @@
 const { app } = require('./app');
 const { startPruning } = require('./auth/session-store');
+const { checkDatabase } = require('./startup-check');
 
 const port = Number(process.env.PORT || 3000);
 app.listen(port, () => {
@@ -9,4 +10,7 @@ app.listen(port, () => {
   // Only the process that serves traffic does this; tests import the app
   // without ever starting a timer.
   if (process.env.SESSION_STORE !== 'memory') startPruning();
+
+  // inf-07 says in the log whether the database is reachable; never stops the app.
+  checkDatabase();
 });

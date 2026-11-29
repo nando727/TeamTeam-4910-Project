@@ -1101,6 +1101,23 @@ they disagree, the invoice says so instead of printing a wrong bill. Invoices
 are not stored; each one is built from the purchases when it is opened. Admins
 only for now.
 
+## Startup database check and the error log (stories INF-07, INF-09)
+
+When the server starts it checks that `DB_NAME` and `DB_USER` are set and that
+the database answers `SELECT 1`, trying three times. It logs one line:
+`[startup] database check OK`, or the error code of each failed try and then
+`[startup] database check FAILED: ...`. It never stops the app; `/health` answers
+503 until the database is reachable. Only setting names and error codes are
+logged, never values.
+
+Every unhandled error is logged as one line, `[error] <time> <method> <path>
+<status> user=<id>`, followed by the stack. The query string is dropped, tokens
+in the path (setup and reset links) are masked, and request bodies, headers and
+cookies are never logged. The environment streams the app's log to CloudWatch
+Logs, group `/aws/elasticbeanstalk/team13-gooddriver/var/log/web.stdout.log`,
+kept for 7 days. To find failures, open that group in the CloudWatch console
+and search for `[error]` or `[startup]`.
+
 ## Health check (story INF-10)
 
 `GET /health` is public and tells the team whether the web service is running and

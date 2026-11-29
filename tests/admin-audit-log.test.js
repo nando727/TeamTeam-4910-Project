@@ -105,8 +105,39 @@ describe('what it shows', () => {
     total = 0;
     const agent = await signIn();
 
-    expect((await agent.get('/admin/audit-log').expect(200)).text).toContain('Nothing has been recorded yet.');
-    expect((await agent.get('/admin/audit-log?category=points').expect(200)).text).toContain('Nothing matches these filters.');
+    expect((await agent.get('/admin/audit-log').expect(200)).text).toContain('The report ran successfully. Nothing has been recorded yet.');
+    expect((await agent.get('/admin/audit-log?category=points').expect(200)).text).toContain('No audit records for these filters.');
+  });
+
+  test('ad-54 names the range and the category, and says the report ran', async () => {
+    rows = [];
+    total = 0;
+    for (const user of ['admin1', 'sponsor1']) {
+      const base = user === 'admin1' ? '/admin/audit-log' : '/reports/audit-log';
+      const page = await (await signIn(user)).get(`${base}?category=passwords&from=2026-11-01&to=2026-11-15`).expect(200);
+      expect(page.text).toContain('<strong>No audit records from 2026-11-01 to 2026-11-15 for these filters.</strong>');
+      expect(page.text).toContain('The report ran successfully and found no password changes from 2026-11-01 to 2026-11-15.');
+      expect(page.text).not.toContain('Download CSV');
+    }
+  });
+
+  test('ad-57 the type of password change is in words, on the page and in the CSV', async () => {
+    rows = [
+      event({ type: 'password.changed', detail: 'method=admin-reset', actor_username: 'admin1' }),
+      event({ type: 'password.changed', detail: 'method=reset-link' }),
+      event({ type: 'password.changed', detail: 'method=profile' }),
+      event({ type: 'password.changed', detail: 'method=setup-link' }),
+    ];
+    total = rows.length;
+    const agent = await signIn();
+    const page = await agent.get('/admin/audit-log?category=passwords').expect(200);
+    for (const words of ['Reset by an administrator', 'Reset with an emailed link', 'Changed by the user', 'Set with a setup link']) {
+      expect(page.text).toContain(`<td>${words}</td>`);
+    }
+    expect(page.text).not.toMatch(/method=(profile|admin-reset|reset-link|setup-link)/);
+    const csv = await agent.get('/admin/audit-log.csv?category=passwords').expect(200);
+    expect(csv.text).toContain('"Password changes","Password changed","driver1","admin1",,"Reset by an administrator"');
+    expect(csv.text).not.toMatch(/method=(profile|admin-reset|reset-link|setup-link)/);
   });
 });
 
