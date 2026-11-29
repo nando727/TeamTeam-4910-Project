@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS users (
   username VARCHAR(64) NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
   role ENUM('driver', 'sponsor', 'admin') NOT NULL,
-  status ENUM('active', 'disabled', 'revoked') NOT NULL DEFAULT 'active',
+  -- usability: deleted closes an account for good but keeps its history (migration 030)
+  status ENUM('active', 'disabled', 'revoked', 'deleted') NOT NULL DEFAULT 'active',
   -- Sessions issued before this are refused; see migrations 012 and 013.
   -- Milliseconds matter: a revocation can land in the same second as a login.
   sessions_valid_from DATETIME(3) NULL,

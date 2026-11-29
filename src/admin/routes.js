@@ -4,6 +4,7 @@ const {
   VALID_ROLES, USER_STATUSES, DuplicateError, createUser, findUserById, listUsers, updateUserStatus,
   updateUserPassword, countRecentFailedLogins, revokeSessions, SamePasswordError,
   searchUsers, countUsers, countActiveAdmins, roleChangeImpact, changeUserRole, setSponsorOrganization,
+  deleteImpact, deleteAccount,
 } = require('../users/store');
 const { createSponsor, listSponsors, findSponsorById } = require('../sponsors/store');
 const { listDriversForSponsor, listSponsorAccounts } = require('../sponsors/accounts');
@@ -208,6 +209,8 @@ router.param('userId', async (req, res, next, id) => {
     if (!/^[1-9]\d*$/.test(id) || Number(id) > 2147483647) return res.status(400).send('Please select a valid user.');
     const user = await findUserById(Number(id));
     if (!user) return res.status(404).send('That user no longer exists.');
+    // usability: a deleted account is closed for good, nothing else may change it
+    if (user.status === 'deleted') return res.status(409).send(`${user.username} was deleted, so it can't be changed.`);
     req.targetUser = user;
     next();
   } catch (err) { next(err); }
@@ -254,7 +257,7 @@ function manageFilterState(source = {}, prefix = '') {
   return {
     q: value('q').slice(0, 128),
     role: VALID_ROLES.includes(role) ? role : '',
-    status: USER_STATUSES.includes(status) ? status : '',
+    status: USER_STATUSES.includes(status) || status === 'deleted' ? status : '',
     sponsor: positiveInt(value('sponsor')) ? value('sponsor') : '',
     page: positiveInt(value('page')) ? value('page') : '',
   };
@@ -316,7 +319,7 @@ router.get('/manage-users', async (req, res, next) => {
       users: users.map(user => ({
         ...user, awaitingSetup: awaitingSetup.has(user.id), locked: locked.has(user.username),
       })),
-      statuses: USER_STATUSES, roles: VALID_ROLES, sponsors, state, filters: state, filtered, chosenSponsor,
+      statuses: USER_STATUSES, filterStatuses: [...USER_STATUSES, 'deleted'], roles: VALID_ROLES, sponsors, state, filters: state, filtered, chosenSponsor,
       error: problems.length ? problems.join(' ') : null,
       notice: takeNotice(req), currentUserId: req.session.user.id, token: formToken(req),
       total, page, pageCount, pageSize: MANAGE_PAGE_SIZE,
@@ -333,7 +336,7 @@ router.get('/manage-users', async (req, res, next) => {
 router.get('/locked-users', async (req, res, next) => {
   try {
     const locked = await lockedUsernames();
-    const users = (await listUsers()).filter(user => locked.has(user.username));
+    const users = (await listUsers()).filter(user => locked.has(user.username) && user.status !== 'deleted');
     res.render('locked-users', { users, notice: takeNotice(req), token: formToken(req) });
   } catch (err) { next(err); }
 });
@@ -342,7 +345,7 @@ router.get('/locked-users', async (req, res, next) => {
 // the same confirm step as the full list, filtered to the admin team.
 router.get('/admin-accounts', async (req, res, next) => {
   try {
-    const admins = await listUsers({ role: 'admin' });
+    const admins = (await listUsers({ role: 'admin' })).filter(admin => admin.status !== 'deleted');
     res.render('admin-accounts', {
       admins, statuses: USER_STATUSES, notice: takeNotice(req), currentUserId: req.session.user.id, token: formToken(req),
     });
@@ -539,6 +542,39 @@ router.post('/manage-users/:userId/role/confirm', async (req, res, next) => {
       kind: 'success',
       text: `${user.username} is now a ${result.to}${organization ? ` for ${organization.name}` : ''}. They were signed out everywhere, so the new role applies the next time they sign in.`,
     }, draft.returnTo);
+  } catch (err) { next(err); }
+});
+
+// ---- Deleting an account ----------------------------------------------------
+
+// usability: refused for yourself and for the last admin who can sign in
+async function deleteRefusal(req, user) {
+  if (user.id === req.session.user.id) return 'You cannot delete your own account. Ask another administrator to do it.';
+  if (user.role === 'admin' && user.status === 'active' && (await countActiveAdmins()) <= 1) {
+    return `${user.username} is the only administrator who can sign in, so it cannot be deleted.`;
+  }
+  return null;
+}
+
+router.get('/manage-users/:userId/delete', async (req, res, next) => {
+  const user = req.targetUser;
+  try {
+    const refusal = await deleteRefusal(req, user);
+    if (refusal) return flashAndRedirect(req, res, { kind: 'error', text: refusal });
+    res.render('user-delete-confirm', { user, impact: await deleteImpact(user.id), token: formToken(req) });
+  } catch (err) { next(err); }
+});
+
+router.post('/manage-users/:userId/delete', async (req, res, next) => {
+  const user = req.targetUser;
+  try {
+    const refusal = await deleteRefusal(req, user);
+    if (refusal) return flashAndRedirect(req, res, { kind: 'error', text: refusal });
+    if (!(await deleteAccount(user.id))) {
+      return flashAndRedirect(req, res, { kind: 'info', text: `${user.username} was already deleted.` });
+    }
+    await recordEvent({ type: 'account.deleted', actorId: actingAdminId(req), subjectId: user.id, detail: `${user.role} ${user.username}` });
+    flashAndRedirect(req, res, { kind: 'success', text: `${user.username} was deleted. Their history stays in the audit log and reports.` });
   } catch (err) { next(err); }
 });
 

@@ -17,6 +17,7 @@ const EVENT_TYPES = {
   'sponsorship.added': { label: 'Sponsorship added', category: 'accounts', stored: true },
   'sponsorship.removed': { label: 'Sponsorship removed', category: 'accounts', stored: true },
   'account.unlocked': { label: 'Sign-in unlocked', category: 'accounts' },
+  'account.deleted': { label: 'Account deleted', category: 'accounts', stored: true },
   'organization.changed': { label: 'Organization changed', category: 'accounts', stored: true },
   'invoice.emailed': { label: 'Invoice emailed', category: 'billing', stored: true },
   unknown: { label: 'Other', category: 'other', stored: true },

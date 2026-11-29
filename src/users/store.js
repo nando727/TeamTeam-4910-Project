@@ -257,7 +257,12 @@ function userFilter({ search = null, role = null, status = null, sponsorId = nul
     params.push(pattern, pattern, pattern);
   }
   if (role && VALID_ROLES.includes(role)) { conditions.push('u.role = ?'); params.push(role); }
-  if (status && USER_STATUSES.includes(status)) { conditions.push('u.status = ?'); params.push(status); }
+  // usability: deleted accounts are listed only when asked for
+  if (status === 'deleted') conditions.push("u.status = 'deleted'");
+  else {
+    conditions.push("u.status <> 'deleted'");
+    if (status && USER_STATUSES.includes(status)) { conditions.push('u.status = ?'); params.push(status); }
+  }
   if (sponsorId) { conditions.push(BELONGS_TO_SPONSOR); params.push(sponsorId, sponsorId); }
   return { where: conditions.length ? `WHERE ${conditions.join(' AND ')} ` : '', params };
 }
@@ -407,6 +412,46 @@ async function changeUserRole(id, newRole, { sponsorId = null } = {}) {
 }
 
 // Sets an account's status; returns true when a row was updated.
+/* usability: deleting closes an account for good but keeps its row, so audit rows,
+ * point history and sales still name who it was, and the username is never reused
+ * what goes: memberships (and their balances), pending applications, every waiting link,
+ * the password, email, phone and organization, and every session
+*/
+async function deleteImpact(id) {
+  const [memberships] = await db.query(
+    'SELECT COUNT(*) AS total, COALESCE(SUM(point_balance), 0) AS points FROM driver_sponsors WHERE driver_id = ?', [id]);
+  const [pending] = await db.query("SELECT COUNT(*) AS total FROM sponsor_applications WHERE driver_id = ? AND status = 'pending'", [id]);
+  return { memberships: Number(memberships.total), points: Number(memberships.points), pending: Number(pending.total) };
+}
+
+async function deleteAccount(id) {
+  const conn = await db.pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.execute('SELECT id, status FROM users WHERE id = ? FOR UPDATE', [id]);
+    if (!rows.length || rows[0].status === 'deleted') {
+      await conn.rollback();
+      return false;
+    }
+    await conn.execute('DELETE FROM driver_sponsors WHERE driver_id = ?', [id]);
+    await conn.execute("DELETE FROM sponsor_applications WHERE driver_id = ? AND status = 'pending'", [id]);
+    await conn.execute('UPDATE setup_tokens SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [id]);
+    await conn.execute('UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [id]);
+    await conn.execute('UPDATE email_changes SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [id]);
+    await conn.execute(
+      "UPDATE users SET status = 'deleted', password_hash = ?, email = NULL, phone = NULL, sponsor_id = NULL, sessions_valid_from = NOW(3) WHERE id = ?",
+      [NO_PASSWORD, id]
+    );
+    await conn.commit();
+    return true;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
 // usability: links an existing sponsor user to an organization; false if they aren't a sponsor user
 async function setSponsorOrganization(id, sponsorId) {
   const result = await db.query("UPDATE users SET sponsor_id = ? WHERE id = ? AND role = 'sponsor'", [sponsorId, id]);
@@ -505,4 +550,5 @@ module.exports = {
   listUsers, updateUserStatus, countRecentFailedLogins,
   revokeSessions, sessionsRevokedSince,
   searchUsers, countUsers, countActiveAdmins, roleChangeImpact, changeUserRole, setSponsorOrganization,
+  deleteImpact, deleteAccount,
 };
