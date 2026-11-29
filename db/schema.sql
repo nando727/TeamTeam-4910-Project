@@ -1,5 +1,4 @@
 -- Authentication and driver sponsor applications.
--- Runs against local MySQL now; point it at RDS later by changing .env.
 
 -- Organizations are separate from individual sponsor user accounts. Defined
 -- first because users.sponsor_id references it.
@@ -21,8 +20,7 @@ CREATE TABLE IF NOT EXISTS users (
   role ENUM('driver', 'sponsor', 'admin') NOT NULL,
   -- usability: deleted closes an account for good but keeps its history (migration 030)
   status ENUM('active', 'disabled', 'revoked', 'deleted') NOT NULL DEFAULT 'active',
-  -- Sessions issued before this are refused; see migrations 012 and 013.
-  -- Milliseconds matter: a revocation can land in the same second as a login.
+  -- aa-13 sessions issued before this are refused, to the millisecond (migrations 012, 013)
   sessions_valid_from DATETIME(3) NULL,
   -- Sponsor-role users act for one organization (see migration 007).
   sponsor_id INT NULL,
@@ -32,14 +30,12 @@ CREATE TABLE IF NOT EXISTS users (
   CONSTRAINT fk_users_sponsor FOREIGN KEY (sponsor_id) REFERENCES sponsors(id)
 );
 
--- Audit log: every login attempt (graded requirement).
 CREATE TABLE IF NOT EXISTS login_attempts (
   id INT AUTO_INCREMENT PRIMARY KEY,
   attempted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   username VARCHAR(64) NOT NULL,
   success BOOLEAN NOT NULL,
-  -- Where the attempt came from, so a lockout can count per origin as well as
-  -- per username (migration 015). NULL when it could not be determined.
+  -- aa-70 NULL when unknown (migration 015)
   source_ip VARCHAR(45) NULL,
   INDEX idx_login_attempts_username_source (username, source_ip, attempted_at)
 );
@@ -79,8 +75,7 @@ CREATE TABLE IF NOT EXISTS held_balances (
   FOREIGN KEY (sponsor_id) REFERENCES sponsors(id) ON DELETE CASCADE
 );
 
--- Story 22255: single-use setup links for newly created accounts. Only the
--- SHA-256 hash of the token is stored, never the raw value.
+-- aa-48 only the token's SHA-256 is stored
 CREATE TABLE IF NOT EXISTS setup_tokens (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL,
@@ -180,8 +175,7 @@ CREATE TABLE IF NOT EXISTS rules (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (sponsor_id) REFERENCES sponsors(id)
 );
--- Signed-in sessions (see migration 016). Kept in the database rather than in
--- the Node process so a deployment does not sign everyone out.
+-- aa-71 sessions in the database, so a deploy signs nobody out (migration 016)
 CREATE TABLE IF NOT EXISTS sessions (
   session_id VARCHAR(128) NOT NULL PRIMARY KEY,
   data TEXT NOT NULL,
@@ -190,9 +184,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   INDEX idx_sessions_expires_at (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Administrator unlocks (see migration 017). The lockout counts failures since
--- the last success or unlock, whichever is later, so clearing a lock adds a
--- record instead of deleting attempts from the audit log.
+-- aa-72 an unlock is its own row, the audit log is never rewritten (migration 017)
 CREATE TABLE IF NOT EXISTS login_unlocks (
   id INT AUTO_INCREMENT PRIMARY KEY,
   username VARCHAR(64) NOT NULL,
@@ -218,9 +210,7 @@ CREATE TABLE IF NOT EXISTS sponsor_removal_alerts (
   FOREIGN KEY (driver_id) REFERENCES users(id)
 );
 
--- Password changes (see migration 019), part of the audit log requirement.
--- Never holds a password or a hash: whose password changed, who changed it,
--- how, and when.
+-- never a password or hash (migration 019)
 CREATE TABLE IF NOT EXISTS password_changes (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL,
@@ -232,26 +222,18 @@ CREATE TABLE IF NOT EXISTS password_changes (
   FOREIGN KEY (changed_by_user_id) REFERENCES users(id)
 );
 
--- Passwords an account has already used (see migration 021), so none of them
--- can be set again. Hashes only, and only the newest few per account: see the
--- migration for why this table is the one place old hashes are kept.
+-- aa-79 the only place old hashes are kept, a few per account (migration 021)
 CREATE TABLE IF NOT EXISTS password_history (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  -- Whose password it was.
   user_id INT NOT NULL,
-  -- A bcrypt hash, the same column type as users.password_hash. Never a
-  -- password: nothing here can be read back into one.
+  -- bcrypt, never a password
   password_hash VARCHAR(255) NOT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  -- The only question asked of this table is "the newest few for this user",
-  -- which is exactly what this index answers.
   INDEX idx_password_history_user (user_id, id),
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- the audit log (migration 024): password changes, application decisions and
--- account changes. sign-ins, point changes and unlocks are audited from their
--- own tables, so nothing is stored twice
+-- aa-55 audit log for what has no table of its own (migration 024)
 CREATE TABLE IF NOT EXISTS audit_events (
   id INT AUTO_INCREMENT PRIMARY KEY,
   event_type VARCHAR(48) NOT NULL,

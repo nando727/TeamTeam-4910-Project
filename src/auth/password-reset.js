@@ -21,9 +21,7 @@ function requestPolicy() {
   };
 }
 
-// Counted from the rows the requests already leave behind, so there is no new
-// table and nothing to clean up. created_at is the database's own clock, and
-// the comparison stays in SQL where it cannot be rebuilt in another zone.
+// counted from existing rows in SQL, so no new table and no time zone mix-up
 async function recentRequestCount(userId, windowMinutes) {
   const rows = await db.query(
     'SELECT COUNT(*) AS requests FROM password_resets ' +
@@ -33,7 +31,6 @@ async function recentRequestCount(userId, windowMinutes) {
   return Number((rows[0] && rows[0].requests) || 0);
 }
 
-// Whether this account has had its allowance of links for now.
 async function requestsExhausted(userId) {
   const { maxRequests, windowMinutes } = requestPolicy();
   return (await recentRequestCount(userId, windowMinutes)) >= maxRequests;

@@ -1,6 +1,4 @@
-// Story 22255: where a newly created user claims their account. The token in
-// the URL is the only credential, so no login is required here — which is why
-// every handler re-checks it rather than trusting an earlier render.
+// aa-48 a new user claims their account; the token is the only credential, so every handler rechecks it
 
 const express = require('express');
 const { updateUserPassword } = require('../users/store');
@@ -11,7 +9,6 @@ const { PUBLIC_RULES, MAX_PASSWORD_LENGTH, passwordProblems } = require('../auth
 const router = express.Router();
 
 function renderExpired(res) {
-  // 410 Gone: the link was real at some point but can't be used now.
   return res.status(410).render('setup-expired');
 }
 
@@ -37,8 +34,6 @@ router.get('/setup/:token', async (req, res, next) => {
 
 router.post('/setup/:token', requireFormToken, async (req, res, next) => {
   try {
-    // Re-checked on submit: the link may have expired or been used since the
-    // form was rendered.
     const setupToken = await findValidToken(req.params.token);
     if (!setupToken) return renderExpired(res);
 
@@ -55,15 +50,11 @@ router.post('/setup/:token', requireFormToken, async (req, res, next) => {
       return renderForm(req, res, { error: 'Both passwords must match.', status: 400 });
     }
 
-    // Spend the link first. If two submits race, only one gets past this.
+    // spend the link first, so of two racing submits only one gets through
     const consumed = await consumeToken(setupToken.id);
     if (!consumed) return renderExpired(res);
 
-    // The same function every other password form uses. Claiming an account
-    // used to be the one password write with its own hashing and its own
-    // UPDATE, which meant anything that has to happen whenever a password is
-    // set had to be remembered in four places instead of one.
-    // Nobody is signed in here: the link is the credential.
+    // the same password write as every other form, nobody is signed in
     await updateUserPassword(setupToken.user_id, password, { method: 'setup-link' });
 
     res.redirect('/login?setup=1');

@@ -1,8 +1,4 @@
-// Story 22252: when a signed-in user reaches a page their role can't use, say
-// so on a real page instead of returning a bare line of text.
-//
-// The guards decide *whether* to refuse; this decides what the refusal looks
-// like, so all of them explain it the same way.
+// aa-46 a signed-in user on a page their role can't use gets a real page saying why
 
 const ROLE_LABELS = {
   driver: 'driver',
@@ -10,8 +6,7 @@ const ROLE_LABELS = {
   admin: 'administrator',
 };
 
-// `needs` is the role (or roles) the page is for, used only to explain the
-// refusal — never to decide it.
+// needs only explains the refusal, never decides it
 function denyAccess(req, res, { needs, detail = null } = {}) {
   const user = req.session.user || null;
   const needed = [].concat(needs || []).map((role) => ROLE_LABELS[role] || role);

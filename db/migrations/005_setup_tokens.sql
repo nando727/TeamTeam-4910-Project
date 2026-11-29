@@ -1,8 +1,4 @@
--- Story 22255: single-use setup links for newly created accounts.
--- Runs after 004 (via `npm run db:migrate`). Safe to rerun.
---
--- Only the SHA-256 hash of a token is stored, never the raw value, so a
--- database dump cannot be used to claim someone's account.
+-- aa-48 single-use setup links, only the token's SHA-256 is stored. Safe to rerun.
 
 CREATE TABLE IF NOT EXISTS setup_tokens (
   id INT AUTO_INCREMENT PRIMARY KEY,

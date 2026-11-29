@@ -20,15 +20,10 @@ const POLICY = [
 
 function securityHeaders(req, res, next) {
   res.setHeader('Content-Security-Policy', POLICY);
-  // frame-ancestors above is the rule browsers read now; this is the same
-  // refusal for an older one that does not.
+  // the same refusal for older browsers
   res.setHeader('X-Frame-Options', 'DENY');
-  // Stops a browser from deciding a response is a script because of how its
-  // bytes look, when the Content-Type says it is not.
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  // Reset and setup links are secrets that live in a URL. Without this, the
-  // first click on any link in a page reached from one hands that URL to
-  // whoever owns the destination.
+  // reset and setup links are secrets in a URL, never hand them to the next site
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 }

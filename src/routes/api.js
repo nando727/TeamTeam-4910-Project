@@ -71,14 +71,11 @@ router.post('/api/users', requireApiLogin, requireApiRole('admin'), async (req, 
   }
 });
 
-// Story 22251: the profile endpoints act on whoever is signed in. They used to
-// read and write "the first seeded admin" regardless of the caller, so any
-// session could edit that administrator's name and email.
+// aa-45 the profile endpoints act on whoever is signed in, never a fixed account
 router.get('/api/profile', requireApiLogin, async (req, res, next) => {
   try {
     const profile = await findUserById(req.session.user.id);
     if (!profile) {
-      // The session points at an account that no longer exists.
       return res.status(404).json({ error: 'Your account could not be found.' });
     }
     return res.json(profile);
@@ -97,11 +94,10 @@ router.put('/api/profile', requireApiLogin, async (req, res, next) => {
     }
 
     try {
-      // The id comes from the session, never from the request body, so a
-      // caller cannot aim this at someone else's account.
+      // the id comes from the session, never the request body
       const current = await findUserById(req.session.user.id);
       if (!current) return res.status(404).json({ error: 'Your account could not be found.' });
-      // aa-38 same as the profile page, a new address waits for its confirmation link
+      // aa-38 a new address waits for its confirmation link
       const pending = Boolean(current.email) && email !== current.email;
       if (pending) {
         await requestEmailChange(current, email, raw => `${req.protocol}://${req.get('host')}/profile/email/confirm/${raw}`);

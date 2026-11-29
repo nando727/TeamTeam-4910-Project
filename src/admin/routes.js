@@ -39,7 +39,7 @@ const read = (req, key) => (typeof req.body[key] === 'string' ? req.body[key].tr
 
 const EMPTY_USER = { name: '', email: '', username: '', role: '', sponsorId: '' };
 
-// usability: a sponsor user always belongs to an organization, so only active ones are offered
+// usability: only active organizations are offered
 const activeSponsors = async () => (await listSponsors()).filter(s => s.status === 'active');
 
 async function renderCreateUser(req, res, values, { error = null, created = null, setupLink = null, mailNotice = null, status = 200 } = {}) {
@@ -77,7 +77,6 @@ router.post('/create-user', async (req, res, next) => {
   if (!VALID_ROLES.includes(values.role)) problems.push('Choose a role: driver, sponsor, or admin.');
 
   try {
-    // other roles never carry an organization, whatever the form sent
     let organization = null;
     if (values.role === 'sponsor') {
       organization = (await activeSponsors()).find(s => s.id === positiveInt(values.sponsorId)) || null;
@@ -85,8 +84,7 @@ router.post('/create-user', async (req, res, next) => {
     }
     if (problems.length) return await renderCreateUser(req, res, values, { error: problems.join(' '), status: 400 });
 
-    // With no password chosen, the account gets an unguessable one nobody
-    // holds, so the only way in is the setup link.
+    // no password chosen: an unguessable one nobody holds, so the setup link is the only way in
     const usesSetupLink = password.length === 0;
     const created = await createUser({
       name: values.name, email: values.email, username: values.username, role: values.role,
@@ -305,11 +303,9 @@ router.get('/manage-users', async (req, res, next) => {
     state.page = page > 1 ? String(page) : '';
     const users = await searchUsers(filters, { limit: MANAGE_PAGE_SIZE, offset: (page - 1) * MANAGE_PAGE_SIZE });
 
-    // Story 22255 follow-up: who still owes us a password, so the list can
-    // offer them a fresh setup link.
+    // aa-50 who still owes a password, to offer a fresh setup link
     const awaitingSetup = new Set(await userIdsAwaitingSetup());
-    // Story AA-72: who cannot sign in right now, so the list can let them
-    // back in. One query for the page, not one per account.
+    // aa-72 who can't sign in right now, one query for the page
     const locked = await lockedUsernames();
     const pageHref = n => manageUsersPath({ ...state, page: n > 1 ? String(n) : '' });
     const filtered = Boolean(state.q || state.role || state.status || state.sponsor);
@@ -330,9 +326,7 @@ router.get('/manage-users', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Story AA-72: the accounts that cannot sign in right now, on their own page.
-// Manage users marks them, but "who is locked out?" is the question an admin
-// has when somebody calls them, and it should not mean reading every row.
+// aa-72 the locked accounts on their own page, the question an admin has when someone calls
 router.get('/locked-users', async (req, res, next) => {
   try {
     const locked = await lockedUsernames();
@@ -380,21 +374,17 @@ router.post('/manage-users/:userId/status', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Story AA-72: let a locked-out user sign in again without waiting out the
-// clock. The form token is required by the router-wide guard above, like every
-// other action on this page.
 router.post('/manage-users/:userId/unlock', async (req, res, next) => {
   const user = req.targetUser;
   try {
-    // Checked first so the notice tells the truth, the same way a status
-    // change that changes nothing says so.
+    // checked first, so the notice tells the truth
     const returnTo = returnPathFor(req);
     const locked = await lockedUsernames();
     if (!locked.has(user.username)) {
       return flashAndRedirect(req, res, { kind: 'info', text: `No change needed, ${user.username} is not locked out.` }, returnTo);
     }
 
-    // the login_unlocks row this writes is the audit record of the unlock
+    // the login_unlocks row is the audit record
     await clearLockout(user.username, actingAdminId(req));
     flashAndRedirect(req, res, { kind: 'success', text: `${user.username} can sign in again.` }, returnTo);
   } catch (err) { next(err); }
@@ -499,7 +489,7 @@ router.post('/manage-users/:userId/role/confirm', async (req, res, next) => {
     return res.status(400).send('Confirm the role change before saving it.');
   }
   try {
-    // usability: a new sponsor user picks their organization here; the draft lives on until it's valid
+    // usability: a new sponsor user picks their organization here
     let organization = null;
     if (draft.role === 'sponsor') {
       organization = (await activeSponsors()).find(s => s.id === positiveInt(read(req, 'sponsorId'))) || null;
@@ -580,9 +570,7 @@ router.post('/manage-users/:userId/delete', async (req, res, next) => {
 
 // ---- A sponsor user's organization -----------------------------------------
 
-/* usability: a sponsor user made before organizations were required, or moved between companies
- * the change signs them out everywhere, since the old organization is in their session
-*/
+// usability: signs the user out everywhere, since the old organization is in their session
 function requireSponsorUser(req, res, next) {
   if (req.targetUser.role !== 'sponsor') return res.status(400).send('Only sponsor users belong to an organization.');
   next();
@@ -772,10 +760,7 @@ router.post('/manage-users/:userId/password', async (req, res, next) => {
         changedBy: req.session.impersonator ? req.session.impersonator.id : req.session.user.id,
       });
     } catch (err) {
-      // Stories 22232 (AA-29) and 28211 (AA-79): the store refuses a password
-      // the account has had recently, and refuses it before it touches
-      // anything, so there is nothing to undo here. The wording is the
-      // admin's: it is not their password.
+      // aa-29, aa-79 refused before anything is touched, worded for the admin
       if (!(err instanceof SamePasswordError)) throw err;
       const failedLogins = await countRecentFailedLogins(user.username);
       return renderResetPassword(req, res, {
@@ -784,8 +769,7 @@ router.post('/manage-users/:userId/password', async (req, res, next) => {
       });
     }
 
-    // AA-26: the account being reset is signed out everywhere. An
-    // admin resetting their own password keeps the session they are using.
+    // aa-26 the account is signed out everywhere; an admin resetting their own keeps this session
     const cutoffMs = await revokeSessions(user.id);
     if (req.session.user.id === user.id) req.session.issuedAt = cutoffMs + 1;
 
@@ -793,16 +777,12 @@ router.post('/manage-users/:userId/password', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Story 22255 follow-up: a setup link expires after SETUP_LINK_HOURS, so an
-// admin can issue a replacement. Only for accounts that have never completed
-// setup; an account with a password of its own gets a reset instead.
+// aa-50 a replacement setup link, only for accounts that never finished setup
 router.post('/manage-users/:userId/setup-link', async (req, res, next) => {
   try {
-    // router.param above has already validated the id and loaded the account,
-    // and the router requires a form token on every POST.
     const user = req.targetUser;
 
-    // Re-checked here rather than trusting the button that was rendered.
+    // re-checked rather than trusting the rendered button
     const awaiting = await userIdsAwaitingSetup();
     if (!awaiting.includes(user.id)) {
       return flashAndRedirect(req, res, {
@@ -811,7 +791,6 @@ router.post('/manage-users/:userId/setup-link', async (req, res, next) => {
       });
     }
 
-    // The replacement is the only link that works from now on.
     await invalidateSetupTokens(user.id);
     const rawToken = await issueSetupToken(user.id);
     const setupLink = setupLinkFor(req, rawToken);

@@ -50,8 +50,7 @@ app.set('trust proxy', 1);
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 
-// Story AA-74: on every response, including /health and the files in public/,
-// so there is no page of ours that can be framed or asked to run a script.
+// aa-74 on every response, static files and /health included
 app.use(securityHeaders);
 
 // Story INF-10: public, and ahead of sessions so it needs no cookie.
@@ -61,11 +60,7 @@ app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
-// Story AA-71: sessions are kept in MySQL, so restarting the server for a
-// deployment no longer signs everyone out and a second instance would see the
-// same sessions as the first. SESSION_STORE=memory asks for express-session's
-// in-process store instead, which is what the tests use (tests/setup.js): no
-// database to stand up and nothing left behind.
+// aa-71 sessions in MySQL; SESSION_STORE=memory is what the tests use
 const sessionStore = process.env.SESSION_STORE === 'memory' ? undefined : new MysqlSessionStore();
 
 app.use(
@@ -77,21 +72,21 @@ app.use(
     cookie: {
       httpOnly: true,
       sameSite: 'lax',
-      // Course spec allows plain HTTP, so `secure` stays off.
+      // the spec allows plain HTTP, so `secure` stays off
     },
   })
 );
 
-// aa-5 expire idle sessions before anything else reads req.session.user.
+// aa-5 before anything reads req.session.user
 app.use(sessionTimeout);
 
-// Backlog AA-13: and refuse sessions the account has signed out everywhere.
+// aa-13
 app.use(sessionRevocation);
 
 // Template-only locals for the shared header and nav (partials/head.ejs).
 app.use((req, res, next) => {
   res.locals.currentUser = req.session.user || null;
-  // Story AA-12: the browser needs these to warn before the session expires.
+  // aa-12 for the expiry warning
   res.locals.sessionRemainingMs = req.session.user ? remainingMs(req) : 0;
   res.locals.sessionWarningMs = warningLeadMs();
   res.locals.currentPath = req.path;
@@ -116,11 +111,10 @@ app.use(accountRoutes);
 // Mounted before the admin router: the upload is multipart and streamed.
 app.use('/admin/bulk-upload', bulkUploadRoutes);
 app.use('/admin', adminRoutes);
-// Story 22255: claiming a new account. No login required; the link is the credential.
+// aa-48 no login, the link is the credential
 app.use(setupRoutes);
 
-// Story AA-12: "Stay signed in" posts here. Reaching this point means the
-// session was still valid, and the timeout middleware has just refreshed it.
+// aa-12 reaching here means the session was valid and the timeout just refreshed it
 app.post('/session/keep-alive', (req, res) => {
   if (!req.session.user) {
     return res.status(401).json({ error: 'Your session has already expired.' });
@@ -129,12 +123,12 @@ app.post('/session/keep-alive', (req, res) => {
 });
 
 function requireLogin(req, res, next) {
-  // Story 22208: remember where they were headed before sending them to log in.
+  // aa-10
   if (!req.session.user) return rememberAndRedirect(req, res);
   next();
 }
 
-// Story 22200: each role lands on its own homepage view.
+// aa-2
 const HOME_VIEWS = { driver: 'driver/home', sponsor: 'sponsor/home', admin: 'admin/home' };
 
 
@@ -166,7 +160,7 @@ app.get('/', requireLogin, async (req, res, next) => {
   res.render(view, locals);
 });
 
-// who the audit log credits: the admin, when one is acting as this sponsor
+// the audit log credits the admin when one is acting as this sponsor
 const decider = req => (req.session.impersonator ? req.session.impersonator.id : req.session.user.id);
 
 app.post('/applications/:id/approve', requireLogin, requireSponsor, requireFormToken, async (req, res, next) => {
@@ -697,7 +691,7 @@ app.get('/my-rules', requireLogin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Nothing above answered: a real page rather than Express's one-line "Cannot
+// a real page rather than Express's one-line "Cannot
 // GET". The JSON API keeps a JSON answer, so a client never parses HTML.
 app.use((req, res) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'No such endpoint.' });
@@ -707,11 +701,10 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
   logError(err, req);
   // Headers already on their way, or a request whose body was rejected before
-  // any page could be built: let Express finish it rather than render twice.
+  // any page could be built: let Express finish it
   if (res.headersSent) return next(err);
   if (req.path.startsWith('/api/')) return res.status(500).json({ error: 'Something went wrong.' });
-  // The view can only be rendered with a session; a failure before the session
-  // middleware (a malformed body, say) still gets the plain sentence.
+  // no session (failed before the session middleware): plain text
   if (!req.session) return res.status(500).send('Something went wrong.');
   res.status(500).render('500');
 });

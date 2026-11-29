@@ -25,15 +25,11 @@
     if (event.key === 'Escape') closeAll();
   });
 
-  // Story AA-74: these two behaviors used to be onchange= and onsubmit=
-  // attributes in the templates. The content security policy refuses to run an
-  // attribute like that -- which is the point, since an injected value could
-  // carry one -- so they live here, in a file the policy trusts.
+  // aa-74 these were inline onchange=/onsubmit= attributes, which the content security policy refuses
   var list = function (selector) {
     return Array.prototype.slice.call(document.querySelectorAll(selector));
   };
 
-  // A filter dropdown that submits its form as soon as the choice changes.
   list('select[data-autosubmit]').forEach(function (select) {
     select.addEventListener('change', function () {
       if (select.form) select.form.submit();
@@ -80,8 +76,7 @@
       .forEach(function (button) { button.disabled = false; });
   });
 
-  // usability: a field that only matters for one choice of another, like the
-  // organization for a sponsor user. Without scripting it simply stays visible
+  // usability: a field that matters for one choice only; without scripting it stays visible
   list('[data-show-for]').forEach(function (block) {
     var control = document.getElementById(block.getAttribute('data-show-for'));
     if (!control) return;
@@ -90,8 +85,7 @@
     sync();
   });
 
-  // A form that asks before it does something irreversible. Without scripting
-  // the form still submits, exactly as it did with the attribute.
+  // without scripting the form still submits
   list('form[data-confirm]').forEach(function (form) {
     form.addEventListener('submit', function (event) {
       if (!window.confirm(form.getAttribute('data-confirm'))) event.preventDefault();

@@ -222,10 +222,7 @@ router.post('/profile/password', requireLogin, requireFormToken, async (req, res
     // Each failed rule gets its own sentence so the user knows exactly what to fix.
     const problems = passwordProblems(newPassword);
     if (problems.length) return renderChangePassword(req, res, { error: problems.join(' '), status: 400 });
-    // Story 22232 (AA-29): this form knows the current password, so comparing
-    // the two strings answers the commonest mistake without a hash, and names
-    // it precisely. Everything wider than that -- the last few passwords, and
-    // the 72-byte case below -- comes back from the store as an error.
+    // aa-29 the commonest mistake, named without a hash; recent passwords come back from the store
     if (newPassword === currentPassword) {
       return renderChangePassword(req, res, { error: 'Choose a new password that is different from your current one.', status: 400 });
     }
@@ -233,16 +230,13 @@ router.post('/profile/password', requireLogin, requireFormToken, async (req, res
       return renderChangePassword(req, res, { error: 'The new password and confirmation do not match.', status: 400 });
     }
 
-    // While an admin is impersonating, the session belongs to the account but
-    // the person at the keyboard is the admin, and the log should say so.
+    // an impersonating admin is logged as the one who changed it
     await updateUserPassword(account.id, newPassword, {
       method: 'profile',
       changedBy: req.session.impersonator ? req.session.impersonator.id : account.id,
     });
 
-    // AA-26: a new password ends sessions elsewhere, so a password
-    // changed because someone else had access actually locks them out. The
-    // session doing the changing is stamped past the cutoff and stays.
+    // aa-26 other sessions end; this one is stamped past the cutoff and stays
     const cutoffMs = await revokeSessions(account.id);
     req.session.issuedAt = cutoffMs + 1;
 
@@ -258,15 +252,10 @@ router.post('/profile/password', requireLogin, requireFormToken, async (req, res
   }
 });
 
-// Backlog AA-13: end every session for this account at once, including this
-// one. Stamping the account is all it takes: src/auth/session-revocation.js
-// refuses anything issued earlier, on whatever device or instance it reaches.
-// POST only, so a link or a prefetch cannot sign someone out.
+// aa-13 ends every session including this one; POST only, so a prefetch can't trigger it
 router.post('/profile/sign-out-everywhere', requireLogin, requireFormToken, async (req, res, next) => {
   try {
     await revokeSessions(req.session.user.id);
-    // This session was issued before the cutoff too, so it is already dead;
-    // destroying it here just saves the visitor a wasted request.
     req.session.destroy((err) => {
       if (err) return next(err);
       res.clearCookie('connect.sid');

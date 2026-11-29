@@ -1,15 +1,8 @@
-// aa-5 a session dies after a period of inactivity, so an unattended
-// browser can't be used to reach someone's account.
-//
-// The server is authoritative here rather than the cookie. A cookie maxAge
-// would make the browser drop the cookie silently, leaving no way to tell an
-// expired session apart from a visitor who was never signed in — which is what
-// aa-6 has to explain. Instead the session carries a lastActivity
-// timestamp that this middleware checks.
+// aa-5 an idle session expires; the server decides, not a cookie maxAge, so an expired
+// session can still be told apart from a stranger (aa-6)
 
 const DEFAULT_IDLE_MINUTES = 30;
 
-// Read per call, so a demo or a test can use a short window without a restart.
 function idleLimitMs() {
   const minutes = Number.parseFloat(process.env.SESSION_IDLE_MINUTES);
   const safe = Number.isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_IDLE_MINUTES;
@@ -18,15 +11,13 @@ function idleLimitMs() {
 
 const DEFAULT_WARNING_MINUTES = 5;
 
-// How long before expiry the browser warns. Never longer than the idle window
-// itself, so a short demo window still shows a warning rather than none.
+// never more than half the idle window, so a short demo window still warns
 function warningLeadMs() {
   const minutes = Number.parseFloat(process.env.SESSION_WARNING_MINUTES);
   const safe = Number.isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_WARNING_MINUTES;
   return Math.min(safe * 60 * 1000, Math.floor(idleLimitMs() / 2));
 }
 
-// Milliseconds left before this session goes stale, for the browser countdown.
 function remainingMs(req) {
   const lastActivity = (req.session && req.session.lastActivity) || 0;
   return Math.max(0, lastActivity + idleLimitMs() - Date.now());
@@ -61,7 +52,7 @@ function sessionTimeout(req, res, next) {
 
   const lastActivity = req.session.lastActivity || 0;
   if (Date.now() - lastActivity <= idleLimitMs()) {
-    // Still active: slide the window forward so the limit measures inactivity,
+    // slides the window: the limit measures inactivity,
     // not time since login. Not for the page's own background requests.
     if (!isBackgroundRequest(req)) req.session.lastActivity = Date.now();
     return next();
@@ -70,9 +61,7 @@ function sessionTimeout(req, res, next) {
   req.session.destroy((err) => {
     if (err) return next(err);
     res.clearCookie('connect.sid');
-    // Requests the browser makes in the background (the API, and the
-    // keep-alive behind the expiry warning) need an answer they can read, not
-    // a redirect to a login page.
+    // background requests get JSON they can read, not a redirect
     if (req.path.startsWith('/api') || req.path.startsWith('/session/')) {
       return res.status(401).json({
         success: false,

@@ -1,15 +1,10 @@
-// The one place the app sends mail from. Story 22255 needs it for setup links,
-// and the password-reset, account-change, and driver-alert stories will need
-// the same seam — so callers depend on sendMail(), never on a transport.
+// the one place mail is sent from; callers use sendMail(), never a transport
 
 const nodemailer = require('nodemailer');
 
-// Story AA-20 (22222): a reset link has to reach the person's inbox, so there
-// is a real transport now. MAIL_TRANSPORT chooses; the default stays 'console'
-// so a checkout with no mail settings still works and still shows the link.
+// aa-20 MAIL_TRANSPORT picks smtp; the default 'console' works with no settings and still shows links
 const DEFAULT_PORT = 587;
 
-// Read per call, so a test or a demo can change them without a restart.
 function smtpSettings() {
   const port = Number.parseInt(process.env.MAIL_PORT, 10);
   return {
@@ -21,8 +16,7 @@ function smtpSettings() {
   };
 }
 
-// Which settings are missing, by name. Only the names are ever reported: the
-// password is one of these values and must not reach a log.
+// names only, MAIL_PASSWORD is one of these values
 function missingSmtpSettings() {
   const { host, user, password, from } = smtpSettings();
   return Object.entries({ MAIL_HOST: host, MAIL_USER: user, MAIL_PASSWORD: password, MAIL_FROM: from })
@@ -30,16 +24,11 @@ function missingSmtpSettings() {
     .map(([name]) => name);
 }
 
-// Whether mail actually leaves the machine. The forgot-password page asks,
-// because what it should tell the visitor depends on the answer: a link on its
-// way to their inbox, or a link in the log for an administrator to pass on.
-// The same test activeTransport() makes below, so the page cannot promise a
-// delivery that would quietly fall back to the console.
+// whether mail really leaves the machine, the same test activeTransport() makes
 function mailIsConfigured() {
   return (process.env.MAIL_TRANSPORT || 'console') === 'smtp' && missingSmtpSettings().length === 0;
 }
 
-// One transporter, rebuilt only when the settings it was built from change.
 let cached = { key: null, transporter: null };
 
 function smtpTransporter(settings) {
@@ -50,14 +39,9 @@ function smtpTransporter(settings) {
       transporter: nodemailer.createTransport({
         host: settings.host,
         port: settings.port,
-        // 465 is TLS from the first byte; 587 starts plain and upgrades, which
-        // nodemailer negotiates on its own.
         secure: settings.port === 465,
         auth: { user: settings.user, pass: settings.password },
-        // A sign-in or a user being created waits on this, so a server that
-        // accepts the connection and then says nothing must not hold the page
-        // open for minutes. sendMail() below turns a timeout into a logged
-        // failure.
+        // a page waits on this, so a silent server can't hold it open for minutes
         connectionTimeout: 10000,
         greetingTimeout: 10000,
         socketTimeout: 15000,
@@ -68,7 +52,6 @@ function smtpTransporter(settings) {
 }
 
 const transports = {
-  // Writes to stdout, where `npm run dev` shows it.
   console(message) {
     const lines = [
       '--- email ---',
@@ -81,7 +64,6 @@ const transports = {
     console.log(lines.join('\n'));
   },
 
-  // Used by tests and by any caller that wants silence.
   silent() {},
 
   // Real delivery. The deployed environment uses Gmail's SMTP server
@@ -108,7 +90,6 @@ function maskAddress(address) {
   return domain ? `${local.slice(0, 1)}***@${domain}` : '***';
 }
 
-// Kept so tests (and a future "resend" feature) can see what was sent.
 const outbox = [];
 const MAX_OUTBOX = 50;
 
@@ -117,9 +98,7 @@ const MAX_OUTBOX = 50;
 function activeTransportName() {
   const name = process.env.MAIL_TRANSPORT || 'console';
 
-  // Asking for real delivery without the settings for it would drop every
-  // message silently. A reset link nobody receives and nobody can read in the
-  // log is the worst of both, so this says what is missing and falls back.
+  // smtp without its settings would drop every message silently, so say what's missing and fall back
   if (name === 'smtp') {
     const missing = missingSmtpSettings();
     if (missing.length) {
@@ -134,8 +113,7 @@ function activeTransportName() {
   return transports[name] ? name : 'console';
 }
 
-// Callers await this, but a failure to send must never break the operation
-// that triggered it: a user is still created even if the mail can't go out.
+// a failed send never breaks what triggered it: the user is still created
 async function sendMail({ to, subject, text }) {
   if (!to || !subject) throw new Error('sendMail needs at least a "to" and a "subject".');
 
@@ -181,8 +159,7 @@ function clearOutbox() {
   outbox.length = 0;
 }
 
-// The transporter is cached across calls, so a test that changes the settings
-// needs the next call to build a new one.
+// the transporter is cached, so a test that changes settings needs a fresh one
 function resetTransport() {
   cached = { key: null, transporter: null };
 }

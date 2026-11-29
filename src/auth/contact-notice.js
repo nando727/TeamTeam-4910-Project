@@ -1,25 +1,10 @@
-// aa-37 the other half of "tell the owner when the password
-// changes". The password notice is only worth anything if the address it goes
-// to cannot be swapped in silence first.
-//
-// Without this, the alert can be routed away from the owner before it is ever
-// needed: someone with a session changes the address on the account, then uses
-// "forgot password", and both the reset link and the notice about it land in
-// their own inbox. The owner is told nothing at any point, and the account is
-// gone. So a changed address is announced to the address being replaced --
-// the last moment the real owner can still be reached.
-//
-// Like src/auth/password-notice.js, this reads no database: updateUserContact
-// already loads the account before and after the write and passes both rows.
+// aa-37 a changed email is announced to the old address, the last moment the real owner can be
+// reached: otherwise the address is swapped, then the reset link and its notice both go to the taker
 
 const { sendMail } = require('../mail/mailer');
 
-// Every path that changes an address is self-service (the profile page and the
-// JSON profile endpoint), so there is no "an administrator did this" case to
-// distinguish here the way the password notice has to.
 function noticeText(previous, updated) {
-  // Formatted in UTC from this process's clock, for the reason given in
-  // password-notice.js: no MySQL DATETIME is allowed to cross into Node.
+  // UTC from this process's clock, no DATETIME crosses into Node
   const when = new Date().toUTCString();
   return [
     `Hi ${previous.name || previous.username},`,
@@ -39,12 +24,9 @@ function noticeText(previous, updated) {
   ].join('\n');
 }
 
-// previous and updated are the account row before and after the write.
 async function notifyEmailChanged(previous, updated) {
   if (!previous || !updated) return null;
-  // Nothing to announce when the address did not change, and nowhere to send
-  // it when the account had no address to begin with -- a seeded account
-  // filling one in for the first time is not losing anything.
+  // nothing to say if it didn't change, and nobody to tell if there was no address
   if (!previous.email || previous.email === updated.email) return null;
 
   return sendMail({
@@ -54,10 +36,7 @@ async function notifyEmailChanged(previous, updated) {
   });
 }
 
-/* aa-37 a changed name or phone is announced to the account's address
- * an email change already has its own notice, above, to the old address
- * worded for either the owner or a sponsor having made it
-*/
+// aa-37 a changed name or phone is announced to the account's address
 const DETAILS = [['name', 'Name'], ['phone', 'Phone']];
 
 async function notifyDetailsChanged(previous, updated) {
