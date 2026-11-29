@@ -14,6 +14,7 @@
           <dt>Email</dt><dd><%= created.email %></dd>
           <dt>Username</dt><dd><%= created.username %></dd>
           <dt>Role</dt><dd><%= created.role %></dd>
+          <% if (created.organization) { %><dt>Organization</dt><dd><%= created.organization %></dd><% } %>
         </dl>
         <% if (locals.setupLink) { %>
           <% if (locals.mailNotice) { %>
@@ -50,6 +51,21 @@
           <option value="<%= role %>" <%= values.role === role ? 'selected' : '' %>><%= role %></option>
         <% }); %>
       </select>
+
+      <div data-show-for="role" data-show-value="sponsor">
+        <label for="sponsorId">Organization <span class="muted">(sponsor users only)</span></label>
+        <% if (sponsors.length) { %>
+          <select id="sponsorId" name="sponsorId">
+            <option value="">Select an organization</option>
+            <% sponsors.forEach(sponsor => { %>
+              <option value="<%= sponsor.id %>" <%= values.sponsorId === String(sponsor.id) ? 'selected' : '' %>><%= sponsor.name %></option>
+            <% }); %>
+          </select>
+          <p class="hint">The company this sponsor user works for.</p>
+        <% } else { %>
+          <p class="hint">There are no active organizations yet. <a href="/admin/create-sponsor">Create one</a> first.</p>
+        <% } %>
+      </div>
 
       <button type="submit">Create user</button>
     </form>

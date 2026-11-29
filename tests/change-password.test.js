@@ -58,6 +58,7 @@ beforeEach(() => {
     if (sql.startsWith('SELECT UNIX_TIMESTAMP(sessions_valid_from)')) return [{ cutoff_ms: Date.now() }];
     if (sql.startsWith('SELECT sessions_valid_from')) return [{ revoked: 0 }];
     if (sql.includes('FROM email_changes')) return []; // aa-39 no email change waiting
+    if (sql.includes('FROM sponsors ORDER BY')) return []; // usability: create user lists organizations
     throw new Error(`Unexpected query: ${sql}`);
   });
 });

@@ -36,23 +36,31 @@ const read = (req, key) => (typeof req.body[key] === 'string' ? req.body[key].tr
 
 // ---- Create user ----------------------------------------------------------
 
-const EMPTY_USER = { name: '', email: '', username: '', role: '' };
+const EMPTY_USER = { name: '', email: '', username: '', role: '', sponsorId: '' };
 
-function renderCreateUser(req, res, values, { error = null, created = null, setupLink = null, mailNotice = null, status = 200 } = {}) {
+// usability: a sponsor user always belongs to an organization, so only active ones are offered
+const activeSponsors = async () => (await listSponsors()).filter(s => s.status === 'active');
+
+async function renderCreateUser(req, res, values, { error = null, created = null, setupLink = null, mailNotice = null, status = 200 } = {}) {
   return res.status(status).render('create-user', {
-    values, roles: VALID_ROLES, error, created, setupLink, mailNotice, token: formToken(req),
-    rules: PUBLIC_RULES, maxLength: MAX_PASSWORD_LENGTH,
+    values, roles: VALID_ROLES, sponsors: await activeSponsors(), error, created, setupLink, mailNotice,
+    token: formToken(req), rules: PUBLIC_RULES, maxLength: MAX_PASSWORD_LENGTH,
   });
 }
 
-router.get('/create-user', (req, res) => {
-  renderCreateUser(req, res, EMPTY_USER);
+// ?role=sponsor&sponsor=<id> prefills the form, from "Add its first sponsor user"
+router.get('/create-user', async (req, res, next) => {
+  const role = VALID_ROLES.includes(req.query.role) ? req.query.role : '';
+  const sponsorId = role === 'sponsor' && positiveInt(req.query.sponsor) ? String(positiveInt(req.query.sponsor)) : '';
+  try {
+    await renderCreateUser(req, res, { ...EMPTY_USER, role, sponsorId });
+  } catch (err) { next(err); }
 });
 
 router.post('/create-user', async (req, res, next) => {
   const values = {
     name: read(req, 'name'), email: read(req, 'email'),
-    username: read(req, 'username'), role: read(req, 'role'),
+    username: read(req, 'username'), role: read(req, 'role'), sponsorId: read(req, 'sponsorId'),
   };
   // Never echoed back to the page; the field is emptied on every re-render.
   const password = typeof req.body.password === 'string' ? req.body.password : '';
@@ -66,16 +74,25 @@ router.post('/create-user', async (req, res, next) => {
   // meet the shared complexity rules.
   if (password) problems.push(...passwordProblems(password));
   if (!VALID_ROLES.includes(values.role)) problems.push('Choose a role: driver, sponsor, or admin.');
-  if (problems.length) return renderCreateUser(req, res, values, { error: problems.join(' '), status: 400 });
 
   try {
+    // other roles never carry an organization, whatever the form sent
+    let organization = null;
+    if (values.role === 'sponsor') {
+      organization = (await activeSponsors()).find(s => s.id === positiveInt(values.sponsorId)) || null;
+      if (!organization) problems.push('Choose the organization this sponsor user works for.');
+    }
+    if (problems.length) return await renderCreateUser(req, res, values, { error: problems.join(' '), status: 400 });
+
     // With no password chosen, the account gets an unguessable one nobody
     // holds, so the only way in is the setup link.
     const usesSetupLink = password.length === 0;
     const created = await createUser({
-      ...values,
+      name: values.name, email: values.email, username: values.username, role: values.role,
+      sponsorId: organization ? organization.id : null,
       password: usesSetupLink ? randomBytes(32).toString('hex') : password,
     });
+    created.organization = organization ? organization.name : null;
 
     let setupLink = null;
     let mailNotice = null;
@@ -88,7 +105,7 @@ router.post('/create-user', async (req, res, next) => {
         text: [
           `Hello ${created.name},`,
           '',
-          `An account has been created for you as a ${created.role}.`,
+          `An account has been created for you as a ${created.role}${created.organization ? ` with ${created.organization}` : ''}.`,
           'Choose your password using the link below:',
           '',
           setupLink,
@@ -99,9 +116,11 @@ router.post('/create-user', async (req, res, next) => {
       mailNotice = setupMailNotice(mail);
     }
 
-    renderCreateUser(req, res, EMPTY_USER, { created, setupLink, mailNotice });
+    await renderCreateUser(req, res, EMPTY_USER, { created, setupLink, mailNotice });
   } catch (err) {
-    if (err instanceof DuplicateError) return renderCreateUser(req, res, values, { error: err.message, status: 409 });
+    if (err instanceof DuplicateError) {
+      return renderCreateUser(req, res, values, { error: err.message, status: 409 }).catch(next);
+    }
     next(err);
   }
 });

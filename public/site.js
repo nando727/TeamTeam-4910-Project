@@ -80,6 +80,16 @@
       .forEach(function (button) { button.disabled = false; });
   });
 
+  // usability: a field that only matters for one choice of another, like the
+  // organization for a sponsor user. Without scripting it simply stays visible
+  list('[data-show-for]').forEach(function (block) {
+    var control = document.getElementById(block.getAttribute('data-show-for'));
+    if (!control) return;
+    var sync = function () { block.hidden = control.value !== block.getAttribute('data-show-value'); };
+    control.addEventListener('change', sync);
+    sync();
+  });
+
   // A form that asks before it does something irreversible. Without scripting
   // the form still submits, exactly as it did with the attribute.
   list('form[data-confirm]').forEach(function (form) {
