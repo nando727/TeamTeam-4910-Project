@@ -14,7 +14,10 @@
       <% sponsors.forEach(sponsor => { %>
         <section class="sponsor">
           <h2><%= sponsor.name %></h2>
-          <% if (sponsor.application_id) { %>
+          <% if (Number(sponsor.is_member) && sponsor.application_status !== 'approved') { %>
+            <p>You are a member of this sponsor's incentive program.</p>
+            <a class="button-link" href="/driver/programs">View my sponsor and points</a>
+          <% } else if (sponsor.application_id) { %>
             <p>Application #<%= sponsor.application_id %> received.</p>
             <p>Application status: <span class="status-badge status-<%= sponsor.application_status %>"><%= sponsor.application_status %></span></p>
             <% if (sponsor.application_status === 'pending') { %>

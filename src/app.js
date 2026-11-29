@@ -173,10 +173,7 @@ app.post('/applications/:id/approve', requireLogin, requireSponsor, requireFormT
     const ok = await setApplicationStatus(req.params.id, 'approved', req.session.user.sponsorId, null, decider(req));
     if (!ok) return res.status(404).send('Application not found.');
     res.redirect('/');
-  } catch (err) {
-    if (err.code === 'DRIVER_ALREADY_SPONSORED') return res.status(409).send(err.message);
-    next(err);
-  }
+  } catch (err) { next(err); }
 });
 
 app.post('/applications/:id/reject', requireLogin, requireSponsor, requireFormToken, async (req, res, next) => {

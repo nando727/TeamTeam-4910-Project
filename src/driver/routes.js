@@ -23,11 +23,11 @@ router.get('/programs', async (req, res, next) => {
   if (!req.session.user) return rememberAndRedirect(req, res);
   if (req.session.user.role !== 'driver') return denyAccess(req, res, { needs: 'driver' });
   try {
+    // usability every membership, an admin can add one with no application behind it
     const programs = await db.query(
       'SELECT s.id, s.name, s.status, ds.point_balance FROM driver_sponsors ds ' +
         'JOIN sponsors s ON s.id = ds.sponsor_id ' +
-        'JOIN sponsor_applications a ON a.driver_id = ds.driver_id AND a.sponsor_id = ds.sponsor_id ' +
-        "WHERE ds.driver_id = ? AND a.status = 'approved' ORDER BY s.name",
+        'WHERE ds.driver_id = ? ORDER BY s.name',
       [req.session.user.id]
     );
     res.render('driver/programs', { programs });
