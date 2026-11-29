@@ -1,0 +1,30 @@
+<%# usability: link a sponsor user to the organization they work for %>
+<%- include('partials/head', { title: 'Sponsor user organization' }) %>
+  <section class="card card--form">
+    <div class="page-header">
+      <span class="eyebrow">Administration</span>
+      <h1>Organization for <%= user.username %></h1>
+      <p class="lede">A sponsor user sees the drivers, applications and reports of one organization.</p>
+    </div>
+    <% if (error) { %><p class="error" role="alert"><%= error %></p><% } %>
+    <form method="POST" action="/admin/manage-users/<%= user.id %>/organization">
+      <input type="hidden" name="token" value="<%= token %>">
+      <label for="sponsorId">Organization</label>
+      <% if (sponsors.length) { %>
+        <select id="sponsorId" name="sponsorId" required>
+          <option value="">Select an organization</option>
+          <% sponsors.forEach(sponsor => { %>
+            <option value="<%= sponsor.id %>" <%= user.sponsor_id === sponsor.id ? 'selected' : '' %>><%= sponsor.name %></option>
+          <% }); %>
+        </select>
+      <% } else { %>
+        <p class="hint">There are no active organizations yet. <a href="/admin/create-sponsor">Create one</a> first.</p>
+      <% } %>
+      <p class="hint"><%= user.username %> will be signed out everywhere so the change applies at once.</p>
+      <div class="button-row">
+        <button type="submit">Save organization</button>
+        <a class="button-link" href="/admin/manage-users">Cancel</a>
+      </div>
+    </form>
+  </section>
+<%- include('partials/foot') %>

@@ -16,13 +16,22 @@ const SPONSORS = [
   { id: 6, name: 'Old Haul', contactEmail: 'old@haul.example', status: 'inactive' },
 ];
 
+// the admin, a sponsor user with no organization, and one working for Northstar
+const ACCOUNTS = {
+  3: { id: 3, username: 'admin1', role: 'admin', status: 'active', name: null, email: null, sponsor_id: null },
+  5: { id: 5, username: 'nora', role: 'sponsor', status: 'active', name: 'Nora', email: 'nora@x.example', sponsor_id: null },
+  6: { id: 6, username: 'sam', role: 'sponsor', status: 'active', name: 'Sam', email: 'sam@x.example', sponsor_id: 5, sponsorNames: 'Northstar Freight' },
+};
+
 let adminHash;
 let inserted;
+let writes;   // [sql, params] of every UPDATE and audit insert
 
 beforeAll(async () => { adminHash = await hashPassword('AdminPass1!'); });
 
 beforeEach(() => {
   inserted = [];
+  writes = [];
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(db, 'query').mockImplementation(async (sql, params) => {
     if (sql.includes('latest_failure')) return [{ failures: 0, latest_failure: null }];
@@ -30,7 +39,14 @@ beforeEach(() => {
       return params[0] === 'admin1' ? [{ id: 3, username: 'admin1', password_hash: adminHash, role: 'admin', status: 'active' }] : [];
     }
     if (sql.startsWith('INSERT INTO login_attempts')) return [];
-    if (sql.includes('FROM users WHERE id')) return [{ id: 3, username: 'admin1', role: 'admin', status: 'active', name: null, email: null }];
+    if (sql.includes('sessions_valid_from > FROM_UNIXTIME')) return [{ revoked: 0 }];
+    if (sql.includes('FROM users WHERE id')) return ACCOUNTS[params[0]] ? [ACCOUNTS[params[0]]] : [];
+    if (sql.startsWith('SELECT COUNT(*) AS total FROM users u')) return [{ total: 3 }];
+    if (sql.startsWith('SELECT u.id, u.name, u.email, u.username, u.role, u.status')) return Object.values(ACCOUNTS);
+    if (sql.startsWith('SELECT id, name, contact_email AS contactEmail, contact_phone')) return SPONSORS.filter(sp => sp.id === params[0]);
+    if (sql.startsWith('SELECT user_id FROM setup_tokens')) return [];
+    if (/^(UPDATE users|INSERT INTO audit_events)/.test(sql)) { writes.push([sql, params]); return { affectedRows: 1, insertId: 1 }; }
+    if (sql.startsWith('SELECT UNIX_TIMESTAMP(sessions_valid_from)')) return [{ cutoff_ms: Date.now() }];
     if (sql.includes('FROM sponsors ORDER BY')) return SPONSORS;
     if (sql.startsWith('SELECT id FROM users WHERE email')) return [];
     if (sql.startsWith('INSERT INTO password_history')) return { insertId: 1 };
@@ -161,5 +177,46 @@ describe('the field shows only for sponsor users', () => {
 
   test('a form sent back with Sponsor already chosen shows it straight away', () => {
     expect(runSite('sponsor').block.hidden).toBe(false);
+  });
+});
+
+describe('a sponsor user with no organization', () => {
+  const assign = async (agent, id, sponsorId, token) => agent.post(`/admin/manage-users/${id}/organization`).type('form')
+    .send({ token: token ?? tokenOf(await agent.get(`/admin/manage-users/${id}/organization`)), sponsorId });
+
+  test('Manage users marks it, and every sponsor user gets a link to assign or change the organization', async () => {
+    const page = (await (await admin()).get('/admin/manage-users').expect(200)).text;
+
+    expect(page.match(/>No organization</g)).toHaveLength(1);
+    expect(page).toContain('href="/admin/manage-users/5/organization">Assign organization');
+    expect(page).toContain('href="/admin/manage-users/6/organization">Change organization');
+  });
+
+  test('assigning one links them, is audited, and signs them out so it applies at once', async () => {
+    const agent = await admin();
+    const res = await assign(agent, 5, '5');
+
+    expect(res.status).toBe(303);
+    expect(writes.find(([sql]) => sql.startsWith('UPDATE users SET sponsor_id'))[1]).toEqual([5, 5]);
+    expect(writes.find(([sql]) => sql.startsWith('INSERT INTO audit_events'))[1]).toEqual(['organization.changed', 3, 5, 5, 'none to Northstar Freight']);
+    expect(writes.some(([sql]) => sql.startsWith('UPDATE users SET sessions_valid_from'))).toBe(true);
+    expect((await agent.get('/admin/manage-users')).text).toContain('nora now works for Northstar Freight.');
+  });
+
+  test('an inactive or made-up organization is refused and nothing is written', async () => {
+    const agent = await admin();
+    for (const sponsorId of ['6', '99', '']) {
+      const res = await assign(agent, 5, sponsorId);
+      expect(res.status).toBe(400);
+      expect(res.text).toContain('Choose an active organization.');
+    }
+    expect(writes).toEqual([]);
+  });
+
+  test('only sponsor users have an organization, and the change needs the form token', async () => {
+    const agent = await admin();
+    await agent.get('/admin/manage-users/3/organization').expect(400);
+    expect((await assign(agent, 5, '5', 'made-up')).status).toBe(403);
+    expect(writes).toEqual([]);
   });
 });

@@ -504,6 +504,8 @@ form > button { width: 100%; }
 /* Blocked by too many failed sign-ins (story AA-72), not an account status. */
 .status-locked { background: var(--red-bg); color: var(--red); border-color: var(--red-border); }
 .status-pending { background: var(--gray-bg); color: var(--gray); border-color: var(--gray-border); }
+/* usability: a sponsor user with no organization sees empty pages */
+.status-warning { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-border); }
 .status-approved { background: var(--green-bg); color: var(--green); border-color: var(--green-border); }
 .status-rejected { background: var(--red-bg); color: var(--red); border-color: var(--red-border); }
 .rejection-reason { white-space: pre-wrap; overflow-wrap: anywhere; }

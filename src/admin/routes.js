@@ -3,7 +3,7 @@ const { randomBytes } = require('crypto');
 const {
   VALID_ROLES, USER_STATUSES, DuplicateError, createUser, findUserById, listUsers, updateUserStatus,
   updateUserPassword, countRecentFailedLogins, revokeSessions, SamePasswordError,
-  searchUsers, countUsers, countActiveAdmins, roleChangeImpact, changeUserRole,
+  searchUsers, countUsers, countActiveAdmins, roleChangeImpact, changeUserRole, setSponsorOrganization,
 } = require('../users/store');
 const { createSponsor, listSponsors, findSponsorById } = require('../sponsors/store');
 const { listDriversForSponsor, listSponsorAccounts } = require('../sponsors/accounts');
@@ -480,9 +480,14 @@ router.get('/manage-users/:userId/role/confirm', async (req, res, next) => {
       delete req.session.roleChange;
       return flashAndRedirect(req, res, { kind: 'info', text: `No change needed, ${req.targetUser.username} is already a ${draft.role}.` }, draft.returnTo);
     }
-    res.render('user-role-confirm', { user: req.targetUser, draft, impact, token: formToken(req) });
+    await renderRoleConfirm(req, res, draft, impact);
   } catch (err) { next(err); }
 });
+
+async function renderRoleConfirm(req, res, draft, impact, { error = null, status = 200 } = {}) {
+  const sponsors = impact.to === 'sponsor' ? await activeSponsors() : [];
+  res.status(status).render('user-role-confirm', { user: req.targetUser, draft, impact, sponsors, error, token: formToken(req) });
+}
 
 router.post('/manage-users/:userId/role/confirm', async (req, res, next) => {
   const user = req.targetUser;
@@ -491,13 +496,24 @@ router.post('/manage-users/:userId/role/confirm', async (req, res, next) => {
     return res.status(400).send('Confirm the role change before saving it.');
   }
   try {
+    // usability: a new sponsor user picks their organization here; the draft lives on until it's valid
+    let organization = null;
+    if (draft.role === 'sponsor') {
+      organization = (await activeSponsors()).find(s => s.id === positiveInt(read(req, 'sponsorId'))) || null;
+      if (!organization) {
+        const impact = await roleChangeImpact(user.id, draft.role);
+        if (impact) return renderRoleConfirm(req, res, draft, impact, { error: 'Choose the organization this sponsor user works for.', status: 400 });
+        delete req.session.roleChange;
+        return flashAndRedirect(req, res, { kind: 'info', text: `No change needed, ${user.username} is already a sponsor.` }, draft.returnTo);
+      }
+    }
     delete req.session.roleChange;
     // The account may have changed since the draft was made; both rules are
     // checked again before anything is written.
     const refusal = await roleChangeRefusal(req, user, draft.role);
     if (refusal) return flashAndRedirect(req, res, { kind: 'error', text: refusal }, draft.returnTo);
 
-    const result = await changeUserRole(user.id, draft.role);
+    const result = await changeUserRole(user.id, draft.role, { sponsorId: organization ? organization.id : null });
     if (!result.changed) {
       return flashAndRedirect(req, res, {
         kind: 'info',
@@ -510,7 +526,9 @@ router.post('/manage-users/:userId/role/confirm', async (req, res, next) => {
       .map(([key, count]) => `${count} ${key}`);
     await recordEvent({
       type: 'role.changed', actorId: actingAdminId(req), subjectId: user.id,
-      detail: `${result.from} to ${result.to}` + (removed.length ? `; removed ${removed.join(', ')}` : '; nothing to remove'),
+      sponsorId: organization ? organization.id : null,
+      detail: `${result.from} to ${result.to}` + (organization ? ` for ${organization.name}` : '')
+        + (removed.length ? `; removed ${removed.join(', ')}` : '; nothing to remove'),
     });
 
     // The old role is in their session, and so is anything it let them see.
@@ -519,8 +537,47 @@ router.post('/manage-users/:userId/role/confirm', async (req, res, next) => {
     await revokeSessions(user.id);
     flashAndRedirect(req, res, {
       kind: 'success',
-      text: `${user.username} is now a ${result.to}. They were signed out everywhere, so the new role applies the next time they sign in.`,
+      text: `${user.username} is now a ${result.to}${organization ? ` for ${organization.name}` : ''}. They were signed out everywhere, so the new role applies the next time they sign in.`,
     }, draft.returnTo);
+  } catch (err) { next(err); }
+});
+
+// ---- A sponsor user's organization -----------------------------------------
+
+/* usability: a sponsor user made before organizations were required, or moved between companies
+ * the change signs them out everywhere, since the old organization is in their session
+*/
+function requireSponsorUser(req, res, next) {
+  if (req.targetUser.role !== 'sponsor') return res.status(400).send('Only sponsor users belong to an organization.');
+  next();
+}
+
+async function renderOrganization(req, res, { error = null, status = 200 } = {}) {
+  res.status(status).render('user-organization', {
+    user: req.targetUser, sponsors: await activeSponsors(), error, token: formToken(req),
+  });
+}
+
+router.get('/manage-users/:userId/organization', requireSponsorUser, async (req, res, next) => {
+  try { await renderOrganization(req, res); } catch (err) { next(err); }
+});
+
+router.post('/manage-users/:userId/organization', requireSponsorUser, async (req, res, next) => {
+  const user = req.targetUser;
+  try {
+    const organization = (await activeSponsors()).find(s => s.id === positiveInt(read(req, 'sponsorId')));
+    if (!organization) return renderOrganization(req, res, { error: 'Choose an active organization.', status: 400 });
+    if (organization.id === user.sponsor_id) {
+      return flashAndRedirect(req, res, { kind: 'info', text: `No change needed, ${user.username} already works for ${organization.name}.` });
+    }
+    const before = user.sponsor_id ? ((await findSponsorById(user.sponsor_id)) || {}).name || 'a removed organization' : 'none';
+    await setSponsorOrganization(user.id, organization.id);
+    await recordEvent({
+      type: 'organization.changed', actorId: actingAdminId(req), subjectId: user.id, sponsorId: organization.id,
+      detail: `${before} to ${organization.name}`,
+    });
+    await revokeSessions(user.id);
+    flashAndRedirect(req, res, { kind: 'success', text: `${user.username} now works for ${organization.name}. They were signed out everywhere so it applies at once.` });
   } catch (err) { next(err); }
 });
 

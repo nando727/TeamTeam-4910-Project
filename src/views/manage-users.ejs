@@ -105,9 +105,11 @@
                   <% } %>
                 </td>
                 <td>
-                  <% if (user.sponsorNames) { %><%= user.sponsorNames %><% } else { %><span class="muted small">—</span><% } %>
+                  <% if (user.sponsorNames) { %><%= user.sponsorNames %><% } else if (user.role === 'sponsor') { %><span class="status-badge status-warning">No organization</span><% } else { %><span class="muted small">—</span><% } %>
                   <% if (user.role === 'driver') { %>
                     <p class="cell-note"><a class="small" href="/admin/manage-users/<%= user.id %>/sponsors">Edit sponsors</a></p>
+                  <% } else if (user.role === 'sponsor') { %>
+                    <p class="cell-note"><a class="small" href="/admin/manage-users/<%= user.id %>/organization"><%= user.sponsorNames ? 'Change organization' : 'Assign organization' %></a></p>
                   <% } %>
                 </td>
                 <td>

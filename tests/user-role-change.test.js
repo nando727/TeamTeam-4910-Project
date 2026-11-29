@@ -164,8 +164,8 @@ describe('the confirmation page', () => {
     expect(page.text).toContain('4 purchases in the sales, fee, and invoice reports');
     expect(page.text).toContain('the account itself, its username, email, and password');
     expect(page.text).toContain('signed out of every device');
-    // Becoming a sponsor user needs an organization, which this does not set.
-    expect(page.text).toContain('does not set one');
+    // usability: becoming a sponsor user asks which organization
+    expect(page.text).toMatch(/<select id="sponsorId" name="sponsorId" required>[\s\S]*Northstar Freight/);
     expect(conn.beginTransaction).not.toHaveBeenCalled();
   });
 
@@ -196,7 +196,7 @@ describe('saving it', () => {
     const confirm = await agent.get('/admin/manage-users/1/role/confirm').expect(200);
     const confirmId = confirm.text.match(/name="confirmId" value="([a-f0-9]{64})"/)[1];
 
-    const res = await agent.post('/admin/manage-users/1/role/confirm').type('form').send({ token, confirmId }).expect(303);
+    const res = await agent.post('/admin/manage-users/1/role/confirm').type('form').send({ token, confirmId, sponsorId: '7' }).expect(303);
     expect(conn.beginTransaction).toHaveBeenCalledOnce();
     expect(conn.commit).toHaveBeenCalledOnce();
     expect(conn.rollback).not.toHaveBeenCalled();
@@ -208,18 +208,45 @@ describe('saving it', () => {
     expect(sqls.some(sql => sql.startsWith('DELETE FROM sponsor_removal_alerts'))).toBe(true);
     // The financial record is never touched.
     expect(sqls.some(sql => sql.includes('point_transactions') || sql.includes('purchases'))).toBe(false);
-    expect(executed.some(([sql, params]) => sql.startsWith('UPDATE users SET role') && params[0] === 'sponsor')).toBe(true);
+    // the new organization replaces whatever sponsor_id the driver had
+    expect(executed.find(([sql]) => sql.startsWith('UPDATE users SET role'))[1]).toEqual(['sponsor', 7, 1]);
 
     expect(revoked).toContain(1);
     const [audit] = audits;
     // [event_type, actor, subject, sponsor, detail]
-    expect(audit.slice(0, 4)).toEqual(['role.changed', 3, 1, null]);
-    expect(audit[4]).toContain('driver to sponsor');
+    expect(audit.slice(0, 4)).toEqual(['role.changed', 3, 1, 7]);
+    expect(audit[4]).toContain('driver to sponsor for Northstar Freight');
     expect(audit[4]).toContain('removed 2 memberships, 3 applications');
 
     const page = await agent.get(res.headers.location).expect(200);
-    expect(page.text).toContain('driver1 is now a sponsor.');
+    expect(page.text).toContain('driver1 is now a sponsor for Northstar Freight.');
     expect(page.text).toContain('signed out everywhere');
+  });
+
+  test('usability: becoming a sponsor without an organization is refused, the page stays and nothing is written', async () => {
+    const agent = await admin();
+    const token = await tokenFor(agent);
+    await start(agent, token, 1, 'sponsor').expect(303);
+    const confirm = await agent.get('/admin/manage-users/1/role/confirm').expect(200);
+    const confirmId = confirm.text.match(/name="confirmId" value="([a-f0-9]{64})"/)[1];
+
+    for (const sponsorId of ['', '99']) {
+      const page = await agent.post('/admin/manage-users/1/role/confirm').type('form').send({ token, confirmId, sponsorId }).expect(400);
+      expect(page.text).toContain('Choose the organization this sponsor user works for.');
+    }
+    expect(conn.beginTransaction).not.toHaveBeenCalled();
+    await agent.post('/admin/manage-users/1/role/confirm').type('form').send({ token, confirmId, sponsorId: '7' }).expect(303);
+  });
+
+  test('usability: leaving the driver role clears the leftover sponsor link', async () => {
+    const agent = await admin();
+    const token = await tokenFor(agent);
+    await start(agent, token, 1, 'admin').expect(303);
+    const confirm = await agent.get('/admin/manage-users/1/role/confirm').expect(200);
+    const confirmId = confirm.text.match(/name="confirmId" value="([a-f0-9]{64})"/)[1];
+    await agent.post('/admin/manage-users/1/role/confirm').type('form').send({ token, confirmId }).expect(303);
+
+    expect(executed.find(([sql]) => sql.startsWith('UPDATE users SET role'))[1]).toEqual(['admin', null, 1]);
   });
 
   test('the confirmation is single use', async () => {

@@ -359,8 +359,10 @@ async function roleChangeImpact(id, newRole) {
 // The row is locked and the role re-read inside the transaction, so two
 // administrators changing the same account at once cannot both act on a role
 // that has already changed.
-async function changeUserRole(id, newRole) {
+// usability: a sponsor user always gets an organization, and no other role keeps one
+async function changeUserRole(id, newRole, { sponsorId = null } = {}) {
   if (!VALID_ROLES.includes(newRole)) throw new Error(`Invalid user role: ${newRole}`);
+  if (newRole === 'sponsor' && !sponsorId) throw new Error('A sponsor user needs an organization.');
   const conn = await db.pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -392,7 +394,8 @@ async function changeUserRole(id, newRole) {
       const [unlinked] = await conn.execute('UPDATE users SET sponsor_id = NULL WHERE id = ?', [id]);
       removed.sponsorLink = unlinked.affectedRows;
     }
-    await conn.execute('UPDATE users SET role = ? WHERE id = ?', [newRole, id]);
+    // a driver's sponsor_id is the last sponsor that approved them, so it goes too
+    await conn.execute('UPDATE users SET role = ?, sponsor_id = ? WHERE id = ?', [newRole, newRole === 'sponsor' ? sponsorId : null, id]);
     await conn.commit();
     return { changed: true, from, to: newRole, removed };
   } catch (err) {
@@ -404,6 +407,12 @@ async function changeUserRole(id, newRole) {
 }
 
 // Sets an account's status; returns true when a row was updated.
+// usability: links an existing sponsor user to an organization; false if they aren't a sponsor user
+async function setSponsorOrganization(id, sponsorId) {
+  const result = await db.query("UPDATE users SET sponsor_id = ? WHERE id = ? AND role = 'sponsor'", [sponsorId, id]);
+  return result.affectedRows > 0;
+}
+
 async function updateUserStatus(id, status) {
   if (!USER_STATUSES.includes(status)) throw new Error(`Invalid user status: ${status}`);
   const result = await db.query('UPDATE users SET status = ? WHERE id = ?', [status, id]);
@@ -495,5 +504,5 @@ module.exports = {
   PASSWORD_CHANGE_METHODS,
   listUsers, updateUserStatus, countRecentFailedLogins,
   revokeSessions, sessionsRevokedSince,
-  searchUsers, countUsers, countActiveAdmins, roleChangeImpact, changeUserRole,
+  searchUsers, countUsers, countActiveAdmins, roleChangeImpact, changeUserRole, setSponsorOrganization,
 };
