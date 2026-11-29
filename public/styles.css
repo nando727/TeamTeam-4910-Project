@@ -461,6 +461,10 @@ form > button { width: 100%; }
 }
 .details dt { font-weight: 600; color: var(--muted); font-size: 0.9rem; }
 .details dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* aa-39 the waiting email row holds markup, so the template's line breaks mustn't show */
+.details dd.pending-email { white-space: normal; }
+.pending-email .button-row { margin-top: 10px; }
+.pending-email .button-row > * { flex: 0 0 auto; }
 .success .details { background: var(--surface); border-color: var(--green-border); margin-top: 10px; }
 @media (max-width: 520px) {
   .details { grid-template-columns: 1fr; gap: 2px 0; }

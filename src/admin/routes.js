@@ -672,7 +672,7 @@ router.post('/manage-users/:userId/password', async (req, res, next) => {
       });
     }
 
-    // Backlog AA-14: the account being reset is signed out everywhere. An
+    // AA-26: the account being reset is signed out everywhere. An
     // admin resetting their own password keeps the session they are using.
     const cutoffMs = await revokeSessions(user.id);
     if (req.session.user.id === user.id) req.session.issuedAt = cutoffMs + 1;

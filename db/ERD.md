@@ -11,13 +11,15 @@ erDiagram
                       int point_balance
                       timestamp joined_at }
     users ||--o{ setup_tokens : "is issued"
+    users ||--o{ email_changes : "confirms a new address"
     users { int id PK
             varchar username UK
             varchar password_hash
             enum role
             enum status
             varchar name
-            varchar email }
+            varchar email
+            varchar phone }
     sponsors { int id PK
                varchar name
                varchar contact_email UK
@@ -33,6 +35,12 @@ erDiagram
                    char token_hash UK
                    datetime expires_at
                    datetime used_at }
+    email_changes { int id PK
+                    int user_id FK
+                    varchar new_email
+                    char token_hash UK
+                    datetime expires_at
+                    datetime used_at }
     login_attempts { int id PK
                      varchar username
                      boolean success }

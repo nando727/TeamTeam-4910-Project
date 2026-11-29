@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS users (
   sessions_valid_from DATETIME(3) NULL,
   -- Sponsor-role users act for one organization (see migration 007).
   sponsor_id INT NULL,
+  -- aa-36 optional contact number (migration 027)
+  phone VARCHAR(32) NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_users_sponsor FOREIGN KEY (sponsor_id) REFERENCES sponsors(id)
 );
@@ -86,6 +88,19 @@ CREATE TABLE IF NOT EXISTS setup_tokens (
   used_at DATETIME NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- aa-38 a new email waits here until the link sent to it is opened (migration 028)
+CREATE TABLE IF NOT EXISTS email_changes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  new_email VARCHAR(255) NOT NULL,
+  token_hash CHAR(64) NOT NULL UNIQUE,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_email_changes_user (user_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 -- One-time password reset links (hash of the token only; see migration 006).
