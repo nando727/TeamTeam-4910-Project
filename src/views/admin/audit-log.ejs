@@ -55,11 +55,15 @@
     </div>
 
     <% if (total === 0) { %>
+      <%# ad-54 the report ran, there is simply nothing in this range %>
+      <% const chosen = categories.find(c => c.value === state.category); %>
       <div class="info" role="status">
         <% if (filtered) { %>
-          <p>Nothing matches these filters. <a href="<%= base %>">Show everything</a>.</p>
+          <p><strong>No audit records<%= rangeLabel %> for these filters.</strong></p>
+          <p>The report ran successfully and found no <%= chosen ? chosen.label.toLowerCase() : 'records' %><%= rangeLabel %>. Widen the date range or <a href="<%= base %>">clear the filters</a> to see everything.</p>
         <% } else { %>
-          <p>Nothing has been recorded yet.</p>
+          <p><strong>No audit records yet.</strong></p>
+          <p>The report ran successfully. Nothing has been recorded yet.</p>
         <% } %>
       </div>
     <% } else { %>

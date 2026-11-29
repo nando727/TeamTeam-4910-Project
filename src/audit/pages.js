@@ -33,9 +33,21 @@ async function readFilters(req) {
   };
 }
 
+// ad-57 the type of password change in words, for the page and the CSV
+// (stored as method=..., see users/store.js)
+const PASSWORD_CHANGE_TYPES = {
+  'method=profile': 'Changed by the user',
+  'method=admin-reset': 'Reset by an administrator',
+  'method=reset-link': 'Reset with an emailed link',
+  'method=setup-link': 'Set with a setup link',
+  'method=unknown': 'Type not recorded',
+};
+const readable = row => (row.type === 'password.changed'
+  ? { ...row, detail: PASSWORD_CHANGE_TYPES[row.detail] || row.detail } : row);
+
 // where a driver signed in from is for admins, a sponsor sees only that it happened
 async function eventsFor({ filters, pinned }, paging) {
-  const rows = await findEvents(filters, paging);
+  const rows = (await findEvents(filters, paging)).map(readable);
   return pinned ? rows.map(row => (row.type.startsWith('login.') ? { ...row, detail: null } : row)) : rows;
 }
 
@@ -88,4 +100,4 @@ function auditPages(base) {
   return { page, csv };
 }
 
-module.exports = { auditPages };
+module.exports = { auditPages, PASSWORD_CHANGE_TYPES };

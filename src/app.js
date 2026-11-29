@@ -18,6 +18,7 @@ const adminRoutes = require('./admin/routes');
 const bulkUploadRoutes = require('./bulk/admin-routes');
 const setupRoutes = require('./setup/routes');
 const { healthCheck } = require('./health');
+const { logError } = require('./error-log');
 const { formToken, requireFormToken } = require('./auth/form-token');
 const { listApplicationsForSponsor, setApplicationStatus, VALID_STATUSES, escapeLike} = require('./applications');
 const db = require('./db');
@@ -700,7 +701,7 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  console.error(err);
+  logError(err, req);
   // Headers already on their way, or a request whose body was rejected before
   // any page could be built: let Express finish it rather than render twice.
   if (res.headersSent) return next(err);
