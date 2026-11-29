@@ -240,7 +240,7 @@ router.post('/profile/password', requireLogin, requireFormToken, async (req, res
       changedBy: req.session.impersonator ? req.session.impersonator.id : account.id,
     });
 
-    // Backlog AA-14: a new password ends sessions elsewhere, so a password
+    // AA-26: a new password ends sessions elsewhere, so a password
     // changed because someone else had access actually locks them out. The
     // session doing the changing is stamped past the cutoff and stays.
     const cutoffMs = await revokeSessions(account.id);

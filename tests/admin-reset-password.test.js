@@ -47,7 +47,7 @@ beforeEach(() => {
     if (sql.startsWith('SELECT id, name, contact_email AS contactEmail')) return SPONSOR_OPTIONS;
     if (sql.includes('FROM users ORDER BY')) return users;
     if (sql.startsWith('UPDATE users SET password_hash')) { passwordUpdates.push(params); return { affectedRows: 1 }; }
-    // Backlog AA-14: a password change signs the account out elsewhere.
+    // AA-26: a password change signs the account out elsewhere.
     if (sql.startsWith('UPDATE users SET sessions_valid_from')) { revocations.push(params[0]); return { affectedRows: 1 }; }
     if (sql.startsWith('SELECT UNIX_TIMESTAMP(sessions_valid_from)')) return [{ cutoff_ms: Date.now() }];
     if (sql.startsWith('SELECT sessions_valid_from')) return [{ revoked: 0 }];
@@ -160,7 +160,7 @@ describe('admin password reset', () => {
     expect(passwordUpdates).toEqual([]);
   });
 
-  // Backlog AA-14: the account whose password an admin resets is signed out.
+  // AA-26: the account whose password an admin resets is signed out.
   test('the reset signs that account out of its own sessions', async () => {
     const agent = await login('admin1');
     const token = hiddenValue(await agent.get('/admin/manage-users/1/password?from=manage-users'), 'token');

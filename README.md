@@ -148,7 +148,7 @@ Two details are easy to undo by accident, so they are worth knowing:
 Run `npm run db:migrate` to apply migrations 012 and 013. There is no new
 setting in `.env`.
 
-### A new password signs the account out elsewhere (story AA-14)
+### A new password signs the account out elsewhere (story AA-26)
 
 The same cutoff does the work. Changing or resetting a password revokes that
 account's sessions, so a password changed because someone else knows it

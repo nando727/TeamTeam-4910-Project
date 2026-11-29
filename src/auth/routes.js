@@ -329,7 +329,7 @@ router.post('/reset-password/:token', async (req, res, next) => {
     if (!(await consumeReset(reset.id))) return renderReset(req, res, null, { status: 404 });
     // Nobody is signed in: whoever opened the emailed link did this.
     await updateUserPassword(reset.userId, newPassword, { method: 'reset-link' });
-    // Backlog AA-14: whoever was signed in as this account is signed out.
+    // AA-26: whoever was signed in as this account is signed out.
     // That is the point of resetting a password you think someone else knows.
     await revokeSessions(reset.userId);
     console.log(`[password-reset] password reset completed for ${reset.username} (id ${reset.userId})`);

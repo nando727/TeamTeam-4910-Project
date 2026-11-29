@@ -1,4 +1,4 @@
-// Backlog AA-14: changing or resetting a password signs the account out
+// AA-26: changing or resetting a password signs the account out
 // everywhere else. A password changed because someone else knows it is no use
 // if their session keeps working.
 import { createRequire } from 'node:module';
