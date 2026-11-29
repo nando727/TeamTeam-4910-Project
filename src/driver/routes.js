@@ -16,6 +16,7 @@ const { purchaseCart } = require('../points/store');
 const { findUserById } = require('../users/store');
 const { sendPurchaseConfirmation } = require('../mail/purchase-notice');
 const { withFreshSession } = require('./cart-session');
+const purchases = require('../purchases/store');
 const router = express.Router();
 
 router.get('/programs', async (req, res, next) => {
@@ -355,6 +356,7 @@ router.get('/cart/checkout', requireDriver, async (req, res, next) => {
 // second click finds nothing to confirm, and the server's refusal of a replay
 // does not depend on the button being disabled.
 router.post('/cart/checkout', requireDriver, requireFormToken, async (req, res, next) => {
+  let savedOrder = null;
   try {
     // Spent against the stored session, so even two confirmations racing each
     // other cannot both come away holding the draft.
@@ -396,21 +398,31 @@ router.post('/cart/checkout', requireDriver, requireFormToken, async (req, res, 
       sponsorName: loaded.sponsorName, total: result.total, balance: result.balance,
       lines: loaded.lines.map(line => ({ title: line.title, quantity: line.quantity, pointsCost: line.points_cost, imageUrl: line.image_url })),
     };
+    savedOrder = order;
     console.log(`[cart] ${req.session.user.username} (id ${req.session.user.id}) bought ${order.lines.length} line(s) for ${result.total} points with sponsor ${loaded.cart.sponsorId}`);
     // After the commit, and never able to undo it: see src/mail/purchase-notice.js.
-    const driver = await findUserById(req.session.user.id);
-    const mail = await sendPurchaseConfirmation({
-      driver, sponsorName: order.sponsorName, lines: order.lines, total: order.total, balance: order.balance,
-      orderLink: `${process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`}/driver/orders`,
-    });
-    order.emailedTo = mail && mail.delivered && mail.transport === 'smtp' ? mail.to : null;
+    order.emailedTo = null;
+    try {
+      const driver = await findUserById(req.session.user.id);
+      const mail = await sendPurchaseConfirmation({
+        driver, sponsorName: order.sponsorName, lines: order.lines, total: order.total, balance: order.balance,
+        orderLink: `${process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`}/driver/orders`,
+      });
+      order.emailedTo = mail && mail.delivered && mail.transport === 'smtp' ? mail.to : null;
+    } catch (error) { console.error('Purchase saved; confirmation email unavailable:', error.message); }
     await withFreshSession(req, session => {
       delete session.cart;
       delete session.cartConflict;
       session.orderComplete = order;
     });
     res.redirect(303, '/driver/cart/complete');
-  } catch (err) { next(err); }
+  } catch (err) {
+    console.error('Purchase confirmation:', err.message);
+    if (savedOrder) return res.render('driver/order-complete', { order: savedOrder, points });
+    res.status(503).render('driver/purchase-error', {
+      message: 'We could not confirm the purchase result. Check My orders and your point balance before trying again. Do not assume an order was placed.',
+    });
+  }
 });
 
 router.get('/cart/complete', requireDriver, (req, res) => {
@@ -452,7 +464,7 @@ router.get('/orders', requireDriver, async (req, res, next) => {
     const total = invalid ? 0 : await countSales(filters);
     const pageCount = Math.max(1, Math.ceil(total / ORDER_PAGE_SIZE));
     const page = Math.min(positiveInt(text(req.query.page)) || 1, pageCount);
-    const rows = invalid ? [] : await salesDetail(filters, { sort: filters.sort, dir: filters.dir, limit: ORDER_PAGE_SIZE, offset: (page - 1) * ORDER_PAGE_SIZE });
+    const rows = invalid ? [] : await salesDetail(filters, { sort: filters.sort, dir: filters.dir, limit: ORDER_PAGE_SIZE, offset: (page - 1) * ORDER_PAGE_SIZE, includeStatus: true });
     const grand = invalid ? { sales: 0, totalCents: 0, points: 0 } : await salesTotals(filters);
 
     const basePath = '/driver/orders';
@@ -493,16 +505,69 @@ router.get('/orders.csv', requireDriver, async (req, res, next) => {
   try {
     const filters = await resolveOrderFilters(req);
     if (filters.problems.length) return res.status(400).type('text/plain').send(filters.problems.join(' '));
-    const rows = await salesDetail(filters, { sort: filters.sort, dir: filters.dir });
+    const rows = await salesDetail(filters, { sort: filters.sort, dir: filters.dir, includeStatus: true });
     const grand = await salesTotals(filters);
     const money = cents => +(Number(cents) / 100).toFixed(2);
     const span = `${filters.from ? `-from-${filters.from}` : ''}${filters.to ? `-to-${filters.to}` : ''}`;
     sendCsv(res, `my-orders${span}.csv`, [
-      ['Date (UTC)', 'Sponsor', 'Item', 'Amount (USD)', 'Points spent'],
-      ...rows.map(r => [formatStamp(r.purchasedAt), r.sponsorName, r.item, money(r.amountCents), Number(r.points)]),
-      ['Total', '', `${Number(grand.sales)} items`, money(grand.totalCents), Number(grand.points)],
+      ['Date (UTC)', 'Sponsor', 'Item', 'Amount (USD)', 'Points spent', 'Status'],
+      ...rows.map(r => [formatStamp(r.purchasedAt), r.sponsorName, r.item, money(r.amountCents), Number(r.points), r.cancelledAt ? 'Cancelled' : 'Placed']),
+      ['Total', '', `${Number(grand.sales)} items`, money(grand.totalCents), Number(grand.points), ''],
     ]);
   } catch (err) { next(err); }
+});
+
+router.get('/orders/:purchaseId', requireDriver, async (req, res, next) => {
+  try {
+    const id = readInt(req.params.purchaseId, 2147483647);
+    const order = id && await purchases.findPurchase(req.session.user.id, id);
+    if (!order) return res.sendStatus(404);
+    delete req.session.cancelPurchaseConfirm;
+    res.render('driver/order', { order, reason: purchases.cancellationReason(order), confirmCancellation: false,
+      notice: takeCartNotice(req), points, dollars, formatStamp });
+  } catch (error) { next(error); }
+});
+
+router.get('/orders/:purchaseId/cancel', requireDriver, async (req, res, next) => {
+  try {
+    const id = readInt(req.params.purchaseId, 2147483647);
+    const order = id && await purchases.findPurchase(req.session.user.id, id);
+    if (!order) return res.sendStatus(404);
+    const reason = purchases.cancellationReason(order);
+    const confirmation = randomBytes(32).toString('hex');
+    req.session.cancelPurchaseConfirm = reason ? null : { id, confirmation };
+    res.render('driver/order', { order, reason, confirmCancellation: true, confirmation, token: formToken(req),
+      notice: takeCartNotice(req), points, dollars, formatStamp });
+  } catch (error) { next(error); }
+});
+
+router.post('/orders/:purchaseId/cancel', requireDriver, requireFormToken, async (req, res) => {
+  const id = readInt(req.params.purchaseId, 2147483647);
+  if (!id) return res.sendStatus(404);
+  try {
+    const draft = await withFreshSession(req, session => {
+      const pending = session.cancelPurchaseConfirm;
+      delete session.cancelPurchaseConfirm;
+      return pending;
+    });
+    if (!draft || draft.id !== id || draft.confirmation !== req.body.confirmation) {
+      flashCart(req, 'error', 'Cancellation was not confirmed. Review the purchase and confirm cancellation first.');
+      return res.redirect(303, `/driver/orders/${id}`);
+    }
+    const result = await purchases.cancelPurchase(req.session.user.id, id);
+    flashCart(req, 'success', `Purchase cancelled successfully. ${points(result.refundedPoints)} refunded to your balance with this sponsor.`);
+    res.redirect(303, `/driver/orders/${id}`);
+  } catch (error) {
+    if (error.status === 404) return res.sendStatus(404);
+    if (error.status) {
+      flashCart(req, 'error', error.message);
+      return res.redirect(303, `/driver/orders/${id}`);
+    }
+    console.error('Purchase cancellation:', error.message);
+    res.status(503).render('driver/purchase-error', {
+      message: 'We could not confirm the cancellation result. Check the purchase status and your point balance before trying again.',
+    });
+  }
 });
 
 module.exports = router;

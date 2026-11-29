@@ -192,12 +192,13 @@ function salesFilter({ sponsorId = null, driverId = null, from = null, to = null
 }
 
 // Detailed: one row per purchase.
-async function salesDetail(filters = {}, { sort = 'date', dir = 'desc', limit = null, offset = 0 } = {}) {
+async function salesDetail(filters = {}, { sort = 'date', dir = 'desc', limit = null, offset = 0, includeStatus = false } = {}) {
   const { where, params } = salesFilter(filters);
   return db.query(
     'SELECT p.id, p.purchased_at AS purchasedAt, s.name AS sponsorName, ' +
       'COALESCE(NULLIF(u.name, \'\'), u.username) AS driverName, u.username AS driverUsername, ' +
       'p.description AS item, p.amount_cents AS amountCents, p.points_spent AS points ' +
+      (includeStatus ? ', (SELECT c.cancelled_at FROM purchase_cancellations c WHERE c.purchase_id = p.id) AS cancelledAt ' : '') +
       'FROM purchases p JOIN sponsors s ON s.id = p.sponsor_id JOIN users u ON u.id = p.driver_id ' +
       where + orderClause('detailed', sort, dir, 'p.id DESC') + pagingClause(limit, offset),
     params

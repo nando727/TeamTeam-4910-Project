@@ -239,6 +239,29 @@ describe('checkout', () => {
     return { agent, token, review, confirmId };
   }
 
+  test('a confirmation email lookup failure does not hide a committed purchase', async () => {
+    const { agent, token, confirmId } = await filledCart();
+    const query = db.query.getMockImplementation();
+    db.query.mockImplementation(async (sql, params) => {
+      if (sql.includes('SELECT id, name, email, username, role, status, sponsor_id, phone FROM users WHERE id')) throw new Error('Email lookup unavailable');
+      return query(sql, params);
+    });
+    await agent.post('/driver/cart/checkout').type('form').send({ token, confirmId }).expect(303);
+    expect(conn.commit).toHaveBeenCalledOnce();
+    const page = await agent.get('/driver/cart/complete').expect(200);
+    expect(page.text).toContain('Order placed!');
+  });
+
+  test('an unexpected purchase failure gives recovery instructions without claiming success', async () => {
+    const { agent, token, confirmId } = await filledCart();
+    db.pool.getConnection.mockRejectedValueOnce(new Error('Database unavailable'));
+    const page = await agent.post('/driver/cart/checkout').type('form').send({ token, confirmId }).expect(503);
+    expect(page.text).toContain('We could not confirm the purchase result');
+    expect(page.text).toContain('Check My orders and your point balance before trying again');
+    expect(page.text).not.toContain('Order placed!');
+    expect(conn.commit).not.toHaveBeenCalled();
+  });
+
   test('reviews the order, then writes every line in one transaction and shows the success page with confetti', async () => {
     const { agent, token, review, confirmId } = await filledCart();
     expect(review.text).toContain('Availability: Available');
