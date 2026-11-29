@@ -224,13 +224,19 @@ router.post('/impersonate/stop', requireFormToken, (req, res) => {
   const admin = req.session.impersonator;
   if (!admin) return res.redirect('/');
   const acted = req.session.user;
-  req.session.user = { id: admin.id, username: admin.username, role: admin.role };
+  // sponsorId has to come back too: a sponsor's pages are scoped by it, and an
+  // undefined value makes the next query fail to bind.
+  req.session.user = { id: admin.id, username: admin.username, role: admin.role, sponsorId: admin.sponsorId ?? null };
   delete req.session.impersonator;
   // Anything the driver/sponsor pages stashed must not follow the admin back.
-  for (const key of ['applicationDraft', 'applicationToken', 'applicationSuccess']) delete req.session[key];
+  for (const key of ['applicationDraft', 'applicationToken', 'applicationSuccess', 'cart', 'purchaseDraft']) delete req.session[key];
   console.log(`[impersonation] ${admin.username} (id ${admin.id}) stopped acting as ${acted.username} (id ${acted.id})`);
-  req.session.statusNotice = { kind: 'info', text: `You stopped acting as ${acted.username}.` };
-  res.redirect(303, admin.returnTo || '/admin/manage-users');
+  const notice = { kind: 'info', text: `You stopped acting as ${acted.username}.` };
+  // Admin pages read statusNotice; sponsor pages read accountNotice.
+  if (admin.role === 'sponsor') req.session.accountNotice = notice; else req.session.statusNotice = notice;
+  // Only ever return to a path on this site.
+  const back = typeof admin.returnTo === 'string' && /^\/(?!\/)/.test(admin.returnTo) ? admin.returnTo : null;
+  res.redirect(303, back || (admin.role === 'sponsor' ? '/drivers' : '/admin/manage-users'));
 });
 
 // ---- Forgot password -----------------------------------------------------------

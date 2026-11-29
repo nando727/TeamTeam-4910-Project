@@ -15,6 +15,14 @@
     <label for="name">Name:</label>
     <input type="text" id="name" name="name" value="<%= nameFilter %>" maxlength="128" placeholder="Driver name...">
 
+    <label for="status">Status:</label>
+    <select name="status" id="status">
+      <option value="">All</option>
+      <% statuses.forEach(s => { %>
+        <option value="<%= s %>" <%= statusFilter === s ? 'selected' : '' %>><%= s.charAt(0).toUpperCase() + s.slice(1) %></option>
+      <% }) %>
+    </select>
+
     <label for="minBalance">Balance from:</label>
     <input type="number" id="minBalance" name="minBalance" value="<%= minBalance %>" step="1">
 
@@ -45,7 +53,13 @@
           <td><%= driver.balance %></td>
           <td><%= driver.status %></td>
           <td>
-            <a href="/drivers/<%= driver.id %>/edit">Edit</a>
+            <% if (driver.status === 'active') { %>
+              <form method="POST" action="/drivers/<%= driver.id %>/impersonate" style="display:inline">
+                <input type="hidden" name="token" value="<%= formToken %>">
+                <button type="submit">Sign in as driver</button>
+              </form>
+            <% } %>
+            <a href="/drivers/<%= driver.id %>/edit"> <button>Edit</button></a>
             <% if (driver.status === 'revoked') { %>
               <span>Revoked by an administrator</span>
             <% } else { %>
@@ -55,7 +69,7 @@
                 <button type="submit"><%= driver.status === 'active' ? 'Deactivate' : 'Reactivate' %></button>
               </form>
             <% } %>
-            <<a href="/points/drivers/<%= driver.id %>/remove">Remove from organization</a>
+            <a href="/points/drivers/<%= driver.id %>/remove"><button>Remove from organization</button></a>
           </td>
         </tr>
       <% }) %>
