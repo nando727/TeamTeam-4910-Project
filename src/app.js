@@ -25,9 +25,10 @@ const db = require('./db');
 
 const ruleData  = require('./sponsors/rules');
 const {listOtherRulesets} = require('./sponsors/rules');
-const { createUser,updateUserContact, updateUserStatus, DuplicateError } = require('./users/store');
+const { createUser,updateUserContact, updateUserStatus, DuplicateError, deleteAccount } = require('./users/store');
+const { recordEvent } = require('./audit/log');
 const { issueSetupToken, setupLinkFor, linkLifetimeHours } = require('./auth/setup-tokens');
-const { listDriversForSponsor, listSponsorAccounts, findOrgMember, deleteOrgMember } = require('./sponsors/accounts');
+const { listDriversForSponsor, listSponsorAccounts, findOrgMember } = require('./sponsors/accounts');
 const { POLICIES, getBalancePolicy, setBalancePolicy } = require('./sponsors/balance-policy');
 const { sendMail } = require('./mail/mailer');
 const { setupMailNotice } = require('./mail/outcome');
@@ -310,23 +311,29 @@ app.post('/drivers/:userId/status', requireLogin, requireSponsor, requireFormTok
 });
 
 
+/* usability: a sponsor deletes its own sponsor users the way an admin does, closed for good, history kept
+ * drivers are removed from the organization instead: they may belong to other sponsors too (RC#2)
+*/
 app.post('/accounts/:userId/delete', requireLogin, requireSponsor, requireFormToken, loadOrgMember, async (req, res, next) => {
-  if (req.member.id === req.session.user.id) {
+  const member = req.member;
+  if (member.id === req.session.user.id) {
     flash(req, 'error', 'You cannot delete your own account.');
     return res.redirect(303, '/drivers');
   }
-  try {
-    const ok = await deleteOrgMember(req.session.user.sponsorId, req.member.id);
-    if (!ok) return res.status(404).send('Account not found in your organization.');
-    flash(req, 'success', `Deleted ${req.member.username}.`);
-    res.redirect(303, '/drivers');
-  } catch (err) {
-    if (err.code === 'ER_ROW_IS_REFERENCED_2') {
-      flash(req, 'error', 'This account still has linked records and could not be deleted. Deactivate it instead.');
-      return res.redirect(303, '/drivers');
-    }
-    next(err);
+  if (member.role !== 'sponsor') {
+    flash(req, 'error', `${member.username} is a driver. Use Remove from organization; their account stays for any other sponsors.`);
+    return res.redirect(303, '/drivers');
   }
+  try {
+    if (await deleteAccount(member.id)) {
+      await recordEvent({
+        type: 'account.deleted', actorId: decider(req), subjectId: member.id,
+        sponsorId: req.session.user.sponsorId, detail: `sponsor ${member.username}`,
+      });
+    }
+    flash(req, 'success', `Deleted ${member.username}. Their history stays in the audit log.`);
+    res.redirect(303, '/drivers');
+  } catch (err) { next(err); }
 });
 
 function backToRules(req, res, kind, text) {

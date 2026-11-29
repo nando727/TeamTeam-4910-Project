@@ -78,39 +78,4 @@ async function findOrgMember(sponsorId, userId) {
   return rows[0] || null;
 }
 
-// SF-24: permanently removes an account and the rows that point at it, all or
-// nothing. login_attempts is left alone (it is the audit log and has no FK).
-// Returns false if the account isn't in this organization. If some other table
-// still references the user, MySQL raises ER_ROW_IS_REFERENCED_2 and the whole
-// delete rolls back, so the caller can report it.
-async function deleteOrgMember(sponsorId, userId) {
-  const conn = await db.pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    const [rows] = await conn.execute(
-      `SELECT u.id, u.role FROM users u WHERE u.id = ? AND ${MEMBER_OF_ORG} FOR UPDATE`,
-      [userId, sponsorId, sponsorId]
-    );
-    if (!rows.length) {
-      await conn.rollback();
-      return false;
-    }
-
-    await conn.execute('DELETE FROM setup_tokens WHERE user_id = ?', [userId]);
-    if (rows[0].role === 'driver') {
-      await conn.execute('DELETE FROM driver_sponsors WHERE driver_id = ?', [userId]);
-      await conn.execute('DELETE FROM sponsor_applications WHERE driver_id = ?', [userId]);
-    }
-    await conn.execute('DELETE FROM users WHERE id = ?', [userId]);
-
-    await conn.commit();
-    return true;
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
-}
-
-module.exports = { listDriversForSponsor, listSponsorAccounts, findOrgMember, deleteOrgMember };
+module.exports = { listDriversForSponsor, listSponsorAccounts, findOrgMember };

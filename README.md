@@ -1409,6 +1409,15 @@ Sponsor status) showing its details, the sponsor users who act for it, and its
 drivers with the points they hold there. The sponsor's own Organization page
 gained the same People section.
 
+**A sponsor user always has an organization.** Create user and a role change to
+Sponsor both ask for it. Manage users marks one without as "No organization",
+with Assign/Change organization.
+
+**Deleting an account** (Manage users, Delete) closes it for good but keeps its
+row, so the audit log and reports still name it and the username is never reused.
+A sponsor can delete its own sponsor users; drivers are only removed from an
+organization. Needs migration 030: run `npm run db:migrate` before deploying.
+
 ## Purchase status and cancellation (DF-52, DF-55, DF-56, DF-58–DF-60)
 
 Apply `npm run db:migrate` to the intended database before running this version.

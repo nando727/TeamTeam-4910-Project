@@ -1,8 +1,9 @@
 // usability an admin deletes an account: closed for good, its history kept
+// a sponsor deletes its own sponsor users the same way, never a driver other sponsors share
 import { createRequire } from 'node:module';
 import { beforeEach, afterEach, describe, test, expect, vi } from 'vitest';
 import request from 'supertest';
-import { fakeDb, signIn, attempt, formToken, PASSWORD, app } from './helpers/harness.js';
+import { fakeDb, signIn, attempt, formToken, PASSWORD, USERS, app } from './helpers/harness.js';
 
 const require = createRequire(import.meta.url);
 const db = require('../src/db');
@@ -16,7 +17,11 @@ beforeEach(async () => {
   executed = [];
   activeAdmins = 2;
   t = await fakeDb({
+    // sponsor1 and sam work for organization 7, driver1 is one of its drivers
+    users: { ...USERS, sam: { id: 5, name: 'Sam', email: 'sam@x.example', username: 'sam', role: 'sponsor', status: 'active', sponsor_id: 7, phone: null } },
     answers: [
+      ['WHERE u.id = ? AND (', (sql, [id, sponsorId], tables) => tables.users.filter(u => u.id === id && u.status !== 'deleted'
+        && ((u.role === 'sponsor' && u.sponsor_id === sponsorId) || (u.role === 'driver' && sponsorId === 7)))],
       ["FROM users WHERE role = 'admin' AND status = 'active'", () => [{ total: activeAdmins }]],
       ['COALESCE(SUM(point_balance), 0) AS points FROM driver_sponsors', () => [{ total: 2, points: 150 }]],
       ["FROM sponsor_applications WHERE driver_id = ? AND status = 'pending'", () => [{ total: 1 }]],
@@ -127,5 +132,28 @@ describe('what is refused', () => {
 
     expect(executed).toEqual([]);
     expect(driver().status).toBe('active');
+  });
+});
+
+describe('a sponsor deleting', () => {
+  const sponsorDeletes = async (id) => {
+    const sponsor = await signIn('sponsor1');
+    return sponsor.post(`/accounts/${id}/delete`).type('form').send({ token: formToken(await sponsor.get('/profile')) });
+  };
+
+  test('one of its own sponsor users closes it the same way, audited with the organization', async () => {
+    expect((await sponsorDeletes(5)).status).toBe(303);
+
+    expect(t.users.find(u => u.id === 5)).toMatchObject({ status: 'deleted', email: null, sponsor_id: null });
+    expect(t.audit).toEqual([{ type: 'account.deleted', actorId: 2, subjectId: 5, sponsorId: 7, detail: 'sponsor sam' }]);
+  });
+
+  test('a driver, itself, or someone outside the organization is refused and nothing is written', async () => {
+    expect((await sponsorDeletes(1)).status).toBe(303);
+    expect((await sponsorDeletes(2)).status).toBe(303);
+    expect((await sponsorDeletes(3)).status).toBe(404);
+
+    expect(executed).toEqual([]);
+    expect(t.users.every(u => u.status === 'active')).toBe(true);
   });
 });

@@ -55,7 +55,7 @@
                 <button type="submit"><%= driver.status === 'active' ? 'Deactivate' : 'Reactivate' %></button>
               </form>
             <% } %>
-            <<a href="/points/drivers/<%= driver.id %>/remove">Remove from organization</a>
+            <a href="/points/drivers/<%= driver.id %>/remove">Remove from organization</a>
           </td>
         </tr>
       <% }) %>
@@ -88,7 +88,7 @@
               <span>This is you</span>
             <% } else { %>
               <form method="POST" action="/accounts/<%= account.id %>/delete" class="inline-form"
-                    data-confirm="Permanently delete this account? This cannot be undone.">
+                    data-confirm="Delete this sponsor user? They can no longer sign in, and this cannot be undone. Their history stays in the audit log.">
                 <input type="hidden" name="token" value="<%= formToken %>">
                 <button type="submit">Delete</button>
               </form>
