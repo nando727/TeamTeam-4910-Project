@@ -2,7 +2,9 @@ const bcrypt = require('bcryptjs');
 
 // Shared hashing helper: login (22199) and admin user creation must both use
 // this module so there is exactly one hashing implementation in the app.
-const ROUNDS = 12;
+// the test runner sets VITEST: cost 12 there starved parallel test files of CPU and
+// pushed real-time session tests past their windows. Never set outside vitest
+const ROUNDS = process.env.VITEST ? 4 : 12;
 
 async function hashPassword(plaintext) {
   return bcrypt.hash(plaintext, ROUNDS);

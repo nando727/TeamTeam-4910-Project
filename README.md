@@ -904,6 +904,12 @@ replaces the policy with its own stricter `default-src 'none'`. That one has no
 Story 23794 uses Vitest and supertest for automated testing. Test files go in `tests/`
 (lowercase) and end in `.test.js`. No database is needed; tests mock the db layer.
 
+`tests/helpers/harness.js` is a shared fake database for tests that sign in: it
+answers the queries every request runs (users, sign-in attempts, sessions, password
+history, reset and setup links, audit rows) and throws on any query it doesn't know.
+A test file passes `answers` for its own queries. Under Vitest, passwords are hashed
+at bcrypt cost 4 instead of 12 so the suite stays fast.
+
 ### Run all tests
 ```bash
 npm run test-run
