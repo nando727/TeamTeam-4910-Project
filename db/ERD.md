@@ -1,6 +1,7 @@
 # ERD
 
-Every table `db/schema.sql` and `db/migrations/` create, through migration 031.
+The shared database as read on 2026-11-29 (26 tables), plus `about.product_name` from
+migration 031. Leftovers no code uses are marked *unused*.
 
 ```mermaid
 erDiagram
@@ -9,8 +10,8 @@ erDiagram
     sponsors ||--o{ driver_sponsors : enrolls
     users ||--o{ sponsor_applications : "applies (driver)"
     sponsors ||--o{ sponsor_applications : receives
-    users ||--o{ held_balances : "is owed (driver)"
-    sponsors ||--o{ held_balances : holds
+    users ||--o{ held_balances : "is owed (driver), no FK constraint live"
+    sponsors ||--o{ held_balances : "holds, no FK constraint live"
 
     users ||--o{ point_transactions : "earns or loses (driver)"
     users ||--o{ point_transactions : "changed by"
@@ -25,6 +26,8 @@ erDiagram
     users ||--o{ purchases : "buys (driver)"
     sponsors ||--o{ purchases : "sells through"
     purchases ||--o| purchase_cancellations : "refunded by"
+    sponsors ||--o{ sponsor_catalog : "unused, older catalog"
+    products ||--o{ sponsor_catalog : "unused, older catalog"
 
     users ||--o{ setup_tokens : "is issued"
     users ||--o{ password_resets : "is issued"
@@ -47,6 +50,7 @@ erDiagram
         int sponsor_id FK "sponsor users only"
         datetime sessions_valid_from "ms precision"
         timestamp created_at
+        int balance "unused, before per-sponsor balances"
     }
     sponsors {
         int id PK
@@ -76,8 +80,8 @@ erDiagram
         timestamp created_at
     }
     held_balances {
-        int driver_id PK,FK
-        int sponsor_id PK,FK
+        int driver_id PK "FK in schema.sql, not on the live DB"
+        int sponsor_id PK "FK in schema.sql, not on the live DB"
         int points
     }
     point_transactions {
@@ -207,10 +211,21 @@ erDiagram
         datetime expires_at
         timestamp updated_at
     }
+    products {
+        int id PK "unused"
+        varchar name
+        text description
+        enum provider_status "available, unavailable, removed"
+    }
+    sponsor_catalog {
+        int sponsor_id PK,FK "unused"
+        int product_id PK,FK
+        timestamp added_at
+    }
     about {
         int id PK
         varchar team_name
-        varchar product_name
+        varchar product_name "migration 031"
         varchar app_version
         date release_date
         text description
@@ -228,5 +243,9 @@ erDiagram
 - **`users.sponsor_id`:** the organization for a sponsor user. Drivers belong through
   `driver_sponsors`, with one balance per sponsor.
 - **`users.name`, `users.email`:** added by `scripts/db-migrate.js` rather than a migration file.
-- **Not created by the repo:** the shared database also has `products` and `sponsor_catalog`.
-  No schema or migration file creates them.
+- **Leftovers on the shared database:** `products`, `sponsor_catalog` and `users.balance` exist
+  but no code uses them, and no schema or migration file creates them. Points live in
+  `driver_sponsors.point_balance`, the catalog in `catalog_items`.
+- **`held_balances`:** the live table has no foreign keys. `schema.sql` and migration 026 define
+  two, but the table already existed when they were added, so they never applied.
+- **`about.product_name`:** arrives when migration 031 runs (`npm run db:migrate`).
