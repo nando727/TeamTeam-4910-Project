@@ -27,7 +27,7 @@ let adminHash;
 let inserted;
 let writes;   // [sql, params] of every UPDATE and audit insert
 
-beforeAll(async () => { adminHash = await hashPassword('AdminPass1!'); });
+beforeAll(async () => { adminHash = await hashPassword('TestAdmin9#'); });
 
 beforeEach(() => {
   inserted = [];
@@ -64,7 +64,7 @@ const tokenOf = page => page.text.match(/name="token" value="([^"]+)"/)[1];
 
 async function admin() {
   const agent = request.agent(app);
-  await agent.post('/login').type('form').send({ username: 'admin1', password: 'AdminPass1!' }).expect(302);
+  await agent.post('/login').type('form').send({ username: 'admin1', password: 'TestAdmin9#' }).expect(302);
   return agent;
 }
 

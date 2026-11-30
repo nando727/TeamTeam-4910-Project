@@ -1,0 +1,4 @@
+D||Joe|Driver|joe.driver@example.com||
+S||Jill|Sponsor|jill.sponsor@example.com|100|New Driver
+D||Tom|Smith|tom.smith@example.com
+D||New|Driver|new.driver@example.com|50|Welcome bonus

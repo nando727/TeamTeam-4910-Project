@@ -55,6 +55,10 @@ beforeEach(() => {
     }
     if (sql === 'SELECT id FROM users WHERE username = ?') return users.filter(u => u.username === params[0]);
     if (sql.startsWith('SELECT id FROM users WHERE email')) return users.filter(u => u.email === params[0]);
+    // RC#1 the loader matches an existing user by email
+    if (sql.startsWith('SELECT id, username, role, sponsor_id FROM users WHERE email')) {
+      return users.filter(u => u.email === params[0]).map(u => ({ id: u.id, username: u.username, role: u.role, sponsor_id: u.sponsorId ?? null }));
+    }
     // Story AA-79: an account created with a password remembers that hash, so
     // it cannot be set again later. Nothing is ever pruned on a brand-new
     // account, which is why the read below has nothing to return.
@@ -74,6 +78,12 @@ beforeEach(() => {
       return { insertId: id };
     }
     if (sql.startsWith('INSERT INTO setup_tokens')) { tokens.push(params); return { insertId: tokens.length }; }
+    if (sql.startsWith('INSERT INTO driver_sponsors') && sql.includes('NOT EXISTS')) {
+      const [driverId, sponsorId] = params;
+      if (memberships.some(([d, s]) => d === driverId && s === sponsorId)) return { affectedRows: 0 };
+      memberships.push([driverId, sponsorId]);
+      return { affectedRows: 1 };
+    }
     if (sql.startsWith('INSERT INTO driver_sponsors')) { memberships.push(params); return { affectedRows: 1 }; }
     throw new Error(`Unexpected query: ${sql}`);
   });
@@ -168,14 +178,15 @@ describe('processing the sample file', () => {
     expect(t).toContain('Points were given without a reason.');
     expect(t).toContain('Organization &#34;No Such Org&#34; does not exist and was not created earlier in this file.');
     expect(t).toContain('Admin users cannot be created by upload.');
-    expect(t).toContain('A user with that email already exists.');
+    // RC#1 rule 3: the repeated sponsor user already exists in that organization, so it's skipped
+    expect(t).toContain('Sponsor user casey already exists in Coastal Carriers.');
     expect(t).toContain('&#34;not-an-email&#34; is not a valid email address.');
     expect(t).toContain('with -20 points (balance -20)');
     // Summary numbers.
-    for (const [label, n] of [['Rows read', 10], ['Organizations created', 1], ['Sponsor users created', 1], ['Driver users created', 3], ['Point changes', 2], ['Rows with errors', 5]]) {
+    for (const [label, n] of [['Rows read', 10], ['Organizations created', 1], ['Sponsor users created', 1], ['Driver users created', 3], ['Point changes', 2], ['Rows with errors', 4]]) {
       expect(t).toMatch(new RegExp(`${label}</span><span class="total__value[^"]*">${n}<`));
     }
-    expect(t).toContain('5 rows were skipped.');
+    expect(t).toContain('4 rows were skipped.');
     // Setup emails went through the mail seam.
     expect(sentMessages()).toHaveLength(4);
     expect(sentMessages()[0].subject).toContain('Set up your');
@@ -229,19 +240,21 @@ describe('the shared loader with a sponsor-scoped actor (sponsor-side upload)', 
     return loader;
   };
 
-  test('refuses O rows and other organizations, loads its own', async () => {
+  // RC#1 rule 2: a named organization is flagged and ignored, the row loads into the sponsor's own
+  test('refuses O rows; a named organization is flagged and ignored, every row loads into its own', async () => {
     sponsors.push({ id: 2, name: 'Other Freight', contactEmail: 'o@example.com', status: 'active' });
     const loader = await run({ id: 2, role: 'sponsor', sponsorId: 1 }, [
       'O|Brand New Org',
       'S|Other Freight|A|B|ab@example.com',
-      'D|Demo Sponsor|Own|Driver|own.driver@example.com|25|Signing bonus',
+      'D||Own|Driver|own.driver@example.com|25|Signing bonus',
     ].join('\n'));
-    expect(loader.results.map(r => r.status)).toEqual(['error', 'error', 'created']);
+    expect(loader.results.map(r => r.status)).toEqual(['error', 'flagged', 'created']);
     expect(loader.results[0].message).toBe('Only administrators can create organizations.');
-    expect(loader.results[1].message).toBe('You can only add users to your own organization.');
-    expect(memberships).toEqual([[102, 1]]);
+    expect(loader.results[1].message).toContain('the organization "Other Freight" was ignored');
+    expect(users.find(u => u.email === 'ab@example.com')).toMatchObject({ role: 'sponsor', sponsorId: 1 });
+    expect(memberships).toEqual([[103, 1]]);
     // The sponsor user is the actor on the point change.
-    expect(conn.execute).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO point_transactions'), [102, 1, 2, 25, 'Signing bonus']);
+    expect(conn.execute).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO point_transactions'), [103, 1, 2, 25, 'Signing bonus']);
     expect(sponsors).toHaveLength(2);
   });
 });

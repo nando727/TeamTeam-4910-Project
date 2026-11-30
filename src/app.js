@@ -110,6 +110,8 @@ app.use('/reports', reportRoutes);
 app.use(accountRoutes);
 // Mounted before the admin router: the upload is multipart and streamed.
 app.use('/admin/bulk-upload', bulkUploadRoutes);
+// RC#1 a sponsor's upload, into its own organization
+app.use('/organization/bulk-upload', bulkUploadRoutes.sponsorUpload);
 app.use('/admin', adminRoutes);
 // aa-48 no login, the link is the credential
 app.use(setupRoutes);

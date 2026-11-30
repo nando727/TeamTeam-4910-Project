@@ -9,10 +9,11 @@
 require('dotenv').config();
 const db = require('../src/db');
 const { hashPassword } = require('../src/auth/password');
+const { seedPassword } = require('./seed-passwords');
 
 const NORTHSTAR = { name: 'Northstar Freight', email: 'billing@northstar-freight.example', phone: '864-555-0142', address: '1200 Harbor Way, Charleston, SC' };
-const SPONSOR_USER = { username: 'sponsor2', password: 'SponsorPass2!', name: 'Nora Northstar', email: 'nora@northstar-freight.example' };
-const DRIVER3 = { username: 'driver3', password: 'DriverPass3!', name: 'Theo Trucker', email: 'driver3@example.com' };
+const SPONSOR_USER = { username: 'sponsor2', name: 'Nora Northstar', email: 'nora@northstar-freight.example' };
+const DRIVER3 = { username: 'driver3', name: 'Theo Trucker', email: 'driver3@example.com' };
 
 // [driver username, days ago, description, dollars, points spent]
 const NORTHSTAR_PURCHASES = [
@@ -51,15 +52,15 @@ async function ensureSponsor() {
   return result.insertId;
 }
 
-async function ensureUser({ username, password, name, email }, role, sponsorId = null) {
+async function ensureUser({ username, name, email }, role, sponsorId = null) {
   const found = await one('SELECT id FROM users WHERE username = ?', [username]);
   if (found) { console.log(`${username} already exists`); return found.id; }
-  const hash = await hashPassword(password);
+  const hash = await hashPassword(seedPassword(role));
   const result = await db.query(
     'INSERT INTO users (username, password_hash, role, name, email, sponsor_id) VALUES (?, ?, ?, ?, ?, ?)',
     [username, hash, role, name, email, sponsorId]
   );
-  console.log(`Created ${role}: ${username} / ${password}`);
+  console.log(`Created ${role}: ${username}`);
   return result.insertId;
 }
 

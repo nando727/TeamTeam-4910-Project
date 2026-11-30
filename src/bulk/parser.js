@@ -3,12 +3,13 @@
 // file, and the tests all follow.
 //
 //   O|organization name
-//   S|organization name|first name|last name|email
+//   S|organization name|first name|last name|email|points|reason
 //   D|organization name|first name|last name|email|points|reason
 //
-// No header line. Blank lines are ignored. On D rows, points and reason are
-// optional, but points without a reason is an error. There is deliberately no
-// row type for admin users: administrative access is never granted by upload.
+// No header line. Blank lines are ignored. Points and reason are optional, but points
+// without a reason is an error. S rows may carry them, and the loader flags and ignores
+// them (rule 3). The organization may be blank on S and D rows: the loader requires it
+// from an admin and ignores it from a sponsor (rule 2). No row type for admin users.
 const readline = require('readline');
 
 const FORMAT = {
@@ -16,7 +17,7 @@ const FORMAT = {
   headerLine: false,
   rows: {
     O: { label: 'organization', fields: ['organization'], required: 1 },
-    S: { label: 'sponsor user', fields: ['organization', 'firstName', 'lastName', 'email'], required: 4 },
+    S: { label: 'sponsor user', fields: ['organization', 'firstName', 'lastName', 'email', 'points', 'reason'], required: 4 },
     D: { label: 'driver user', fields: ['organization', 'firstName', 'lastName', 'email', 'points', 'reason'], required: 4 },
   },
   limits: { organization: 255, firstName: 100, lastName: 100, email: 255, reason: 255 },
@@ -28,9 +29,13 @@ const FIELD_LABELS = {
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // Human-readable layout lines for the upload page and the README.
-function describeFormat() {
-  return Object.entries(FORMAT.rows).map(([type, spec]) =>
-    [type, ...spec.fields.map((f, i) => (i >= spec.required ? `[${FIELD_LABELS[f]}]` : FIELD_LABELS[f]))].join(FORMAT.delimiter));
+// a sponsor's layout has no O row and leaves the organization empty
+function describeFormat(scope = 'admin') {
+  return Object.entries(FORMAT.rows).filter(([type]) => scope === 'admin' || type !== 'O').map(([type, spec]) =>
+    [type, ...spec.fields.map((f, i) => {
+      if (scope !== 'admin' && f === 'organization') return '';
+      return i >= spec.required ? `[${FIELD_LABELS[f]}]` : FIELD_LABELS[f];
+    })].join(FORMAT.delimiter));
 }
 
 function failure(line, raw, message) {
@@ -58,8 +63,9 @@ function parseLine(rawLine, line) {
   const row = { line, type, label: spec.label };
   spec.fields.forEach((field, i) => { row[field] = values[i] === undefined ? '' : values[i]; });
 
+  // the organization on S and D rows is judged by the loader, which knows who is uploading
   for (const field of spec.fields.slice(0, spec.required)) {
-    if (!row[field]) return failure(line, raw, `Missing ${FIELD_LABELS[field]}.`);
+    if (!row[field] && !(field === 'organization' && type !== 'O')) return failure(line, raw, `Missing ${FIELD_LABELS[field]}.`);
   }
   for (const [field, max] of Object.entries(FORMAT.limits)) {
     if (row[field] && row[field].length > max) return failure(line, raw, `${FIELD_LABELS[field]} is longer than ${max} characters.`);

@@ -13,8 +13,13 @@ describe('format definition', () => {
     expect(Object.keys(FORMAT.rows)).toEqual(['O', 'S', 'D']);
     expect(describeFormat()).toEqual([
       'O|organization name',
-      'S|organization name|first name|last name|email',
+      'S|organization name|first name|last name|email|[points]|[reason]',
       'D|organization name|first name|last name|email|[points]|[reason]',
+    ]);
+    // RC#1 a sponsor's layout: no O row, the organization left empty
+    expect(describeFormat('sponsor')).toEqual([
+      'S||first name|last name|email|[points]|[reason]',
+      'D||first name|last name|email|[points]|[reason]',
     ]);
   });
 });
@@ -30,6 +35,12 @@ describe('parseLine', () => {
     expect(parseLine('D|Coastal Carriers|Alex|Able|alex@example.com|-20|Late paperwork', 5)).toMatchObject({ ok: true, row: { points: -20 } });
   });
 
+  // RC#1 the professor's sponsor sample: organization left empty, S rows with points still parse
+  test('an empty organization and points on an S row are left for the loader to judge', () => {
+    expect(parseLine('D||Joe|Driver|me@email.com||', 1)).toMatchObject({ ok: true, row: { organization: '', points: null } });
+    expect(parseLine('S||Jill|Sponsor|jill@mail.com|100|New Driver', 2)).toMatchObject({ ok: true, row: { organization: '', points: '100', reason: 'New Driver' } });
+  });
+
   test('blank lines are skipped', () => {
     expect(parseLine('', 1)).toBeNull();
     expect(parseLine('   \r', 2)).toBeNull();
@@ -41,9 +52,8 @@ describe('parseLine', () => {
     ['O|', 'Missing organization name.'],
     ['O', 'A organization row needs at least 1 field'],
     ['S|Org|Casey|Coastal', 'A sponsor user row needs at least 4 fields'],
-    ['S|Org|Casey|Coastal|casey@example.com|extra', 'A sponsor user row has at most 4 fields'],
+    ['S|Org|Casey|Coastal|casey@example.com|1|2|3', 'A sponsor user row has at most 6 fields'],
     ['D|Org|Pat|Driver|pat@example.com|10|Reason|extra', 'A driver user row has at most 6 fields'],
-    ['D||Pat|Driver|pat@example.com', 'Missing organization name.'],
     ['D|Org||Driver|pat@example.com', 'Missing first name.'],
     ['D|Org|Pat|Driver|not-an-email', '"not-an-email" is not a valid email address.'],
     ['D|Org|Pat|Driver|pat@example.com|75', 'Points were given without a reason. Every point change needs a reason.'],

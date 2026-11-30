@@ -47,7 +47,8 @@ describe('rerunning on a database that has memberships', () => {
     expect(applied).toContain('Applied migration: 027_users_phone.sql');
     expect(applied).toContain('Applied migration: 028_email_changes.sql');
     expect(applied).toContain('Applied migration: 029_purchase_cancellations.sql');
-    expect(applied.pop()).toBe('Applied migration: 030_users_deleted_status.sql');
+    expect(applied).toContain('Applied migration: 030_users_deleted_status.sql');
+    expect(applied.pop()).toBe('Applied migration: 031_about_sprint_10.sql');
     expect(sqlRun(conn).some(sql => sql.includes('CREATE PROCEDURE sponsor_monthly_fees'))).toBe(true);
   });
 });
