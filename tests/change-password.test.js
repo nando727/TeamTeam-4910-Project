@@ -9,7 +9,7 @@ const db = require('../src/db');
 const { app } = require('../src/app');
 const { hashPassword, verifyPassword } = require('../src/auth/password');
 
-const CURRENT = 'AdminPass1!';
+const CURRENT = 'TestAdmin9#';
 const users = [
   { id: 3, username: 'admin1', role: 'admin', status: 'active' },
   { id: 1, username: 'driver1', role: 'driver', status: 'active' },

@@ -9,9 +9,10 @@
 require('dotenv').config();
 const db = require('../src/db');
 const { hashPassword } = require('../src/auth/password');
+const { seedPassword } = require('./seed-passwords');
 
 const SPONSOR_NAME = 'Demo Sponsor';
-const DRIVER2 = { username: 'driver2', password: 'DriverPass2!', name: 'Dana Driver', email: 'driver2@example.com' };
+const DRIVER2 = { username: 'driver2', name: 'Dana Driver', email: 'driver2@example.com' };
 
 // [days ago, points, reason, made by username]
 const HISTORY = {
@@ -42,13 +43,13 @@ async function userId(username) {
 async function ensureDriver2(sponsorId) {
   let rows = await db.query('SELECT id FROM users WHERE username = ?', [DRIVER2.username]);
   if (!rows.length) {
-    const hash = await hashPassword(DRIVER2.password);
+    const hash = await hashPassword(seedPassword('driver'));
     const result = await db.query(
       "INSERT INTO users (username, password_hash, role, name, email) VALUES (?, ?, 'driver', ?, ?)",
       [DRIVER2.username, hash, DRIVER2.name, DRIVER2.email]
     );
     rows = [{ id: result.insertId }];
-    console.log(`Created driver: ${DRIVER2.username} / ${DRIVER2.password}`);
+    console.log(`Created driver: ${DRIVER2.username}`);
   } else {
     console.log(`${DRIVER2.username} already exists`);
   }

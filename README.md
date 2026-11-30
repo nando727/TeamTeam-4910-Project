@@ -26,7 +26,9 @@ Vitest + supertest for automated tests.
    `DB_USER`/`DB_PASSWORD`, any random string for `SESSION_SECRET`).
 4. `npm run db:setup` — creates the database and tables
 5. `npm run db:migrate` — adds the shared sponsor/contact fields and about data
-6. `npm run db:seed` — creates demo users (driver1 / sponsor1 / admin1)
+6. `npm run db:seed` — creates demo users (driver1 / sponsor1 / admin1). Set
+   `SEED_ADMIN_PASSWORD`, `SEED_SPONSOR_PASSWORD` and `SEED_DRIVER_PASSWORD` in `.env`
+   first; the passwords are never in the repo
 7. `npm run dev` — starts the app at http://localhost:3000
 
 Sessions expire after 30 minutes of inactivity (story AA-5). Set
@@ -943,7 +945,7 @@ in the on-screen sort order, not just the current page. When a range has no
 changes the page says so explicitly rather than showing an empty table.
 
 Sample data: `npm run db:seed:points` creates a second demo driver
-(`driver2` / `DriverPass2!`, approved under Demo Sponsor) and inserts point
+(`driver2`, approved under Demo Sponsor) and inserts point
 changes for both demo drivers over the last 60 days. It skips drivers that
 already have history, so it is safe to rerun.
 
@@ -1041,7 +1043,7 @@ exports every filtered row for the chosen version in the on-screen sort,
 ending with the grand total row. Sponsors and drivers get the denied-access page.
 
 Sample data: `npm run db:seed:sales` adds a second sponsor (Northstar Freight,
-sponsor user `sponsor2` / `SponsorPass2!`, driver `driver3` / `DriverPass3!`)
+sponsor user `sponsor2`, driver `driver3`)
 and more purchases for both sponsors. Run it after the points and purchases
 seeds. It skips anything that already exists.
 
