@@ -16,344 +16,70 @@ Vitest + supertest for automated tests.
 
 ## Getting started
 
-1. Install [Node.js](https://nodejs.org) (v20+) and MySQL Community Server.
-2. Install the project dependencies:
-   ```bash
-   npm install
-   ```
-3. Copy `.env.example` to `.env` and fill in your local MySQL values
-   (for local dev: `DB_HOST=localhost`, `DB_NAME=gooddriver`, your own
-   `DB_USER`/`DB_PASSWORD`, any random string for `SESSION_SECRET`).
-4. `npm run db:setup` — creates the database and tables
-5. `npm run db:migrate` — adds the shared sponsor/contact fields and about data
-6. `npm run db:seed` — creates demo users (driver1 / sponsor1 / admin1). Set
-   `SEED_ADMIN_PASSWORD`, `SEED_SPONSOR_PASSWORD` and `SEED_DRIVER_PASSWORD` in `.env`
-   first; the passwords are never in the repo
-7. `npm run dev` — starts the app at http://localhost:3000
-
-Sessions expire after 30 minutes of inactivity (story AA-5). Set
-`SESSION_IDLE_MINUTES` in `.env` to change it — a small value such as `0.25`
-makes the timeout easy to demonstrate.
-
-Five minutes before that, a warning appears with a countdown (story AA-12).
-**Stay signed in** posts to `/session/keep-alive`, which extends the session and
-restarts the clock; letting it reach zero lands on the login page with the usual
-explanation. Set `SESSION_WARNING_MINUTES` to change the lead time — it is
-capped at half the idle window, so `SESSION_IDLE_MINUTES=0.5` still warns.
-
-The browser only mirrors the server's clock: the timings come from the page, and
-with scripts disabled the session still expires exactly the same way.
-
-## Where sessions are kept (story AA-71)
-
-Signed-in sessions are rows in the `sessions` table (migration 016), read and
-written by `src/auth/session-store.js`.
-
-They used to live in express-session's default store, which is a JavaScript
-object inside the running Node process. That is fine on a laptop and wrong
-everywhere else:
-
-- **every deployment signed everyone out.** Shipping a change restarts the
-  process, and the object goes with it. Anyone using the site was dropped on
-  the login page mid-task, for no reason they could see.
-- **a second instance would have been worse.** Two instances behind one load
-  balancer would each recognise only the sessions they created, so a visitor
-  would appear randomly signed out depending on which one answered.
-
-The store is about eighty lines over the existing `src/db.js`, rather than a
-new dependency: express-session's store interface is four methods, and this way
-the table lives in our own migration and the session id stays a query
-parameter like everything else.
-
-**The row lifetime is not the session lifetime.** The obvious version of this
-expires the row at the idle limit, and it is a bug: a visitor returning to an
-expired session would arrive with no session at all, which the site cannot tell
-apart from someone who was never signed in &mdash; so they would be dropped on
-the login page with no explanation, losing the "your session expired" message
-that story AA-6 exists to provide. Rows are kept for `SESSION_ROW_HOURS`
-(default 24), never less than two idle windows, and `sessionTimeout` stays the
-only thing that decides when a session is over.
-
-Expiries are written with `FROM_UNIXTIME(? / 1000)` and compared against
-`NOW()`, so no timestamp is ever rebuilt in Node's local zone. That is the trap
-this project has already hit twice (see the lockout notes above), and a session
-store is exactly where it would have hit a third time.
-
-Expired rows are cleared out hourly (`SESSION_PRUNE_MINUTES`) by
-`startPruning()`, which `src/server.js` starts after the server is listening:
-the app itself never starts a timer, so importing it in a test leaves nothing
-running. A failed sweep is logged and ignored &mdash; expired rows are already
-refused, so not clearing them is untidy rather than harmful.
-
-`SESSION_STORE=memory` asks for the old in-process store. `tests/setup.js` sets
-it, because the suite mocks the database query by query and would otherwise
-need all 46 files to answer session reads. The default is the database, so the
-deployed app cannot quietly end up with the memory store.
-
-One cost worth knowing: the idle window slides forward on every request, which
-changes the session, which means a row write on nearly every request. The
-alternative is not sliding it, which would log people out while they were
-working.
-
-`tests/session-rows.test.js` runs the real app against a fake sessions table.
-The test that matters is **a session row this process never wrote is honoured**,
-because that is a deployment in miniature, and it fails if the store is not
-wired in.
-
-**Checked against the live RDS database**, because mocks hand back `Date`
-objects and so cannot see a timestamp crossing between MySQL and Node:
-
-- a session written through the store and read back came out intact, and MySQL
-  put its expiry 1440 minutes out &mdash; exactly 24 hours, so there is no zone
-  skew hiding in `FROM_UNIXTIME`;
-- pruning deleted an hour-old row and left a live one alone;
-- with a session row planted as an earlier process would have left it, a
-  freshly started server answered the keep-alive `200`, was stopped the way a
-  deployment stops it, and the next server answered `200` again. The same
-  request against `SESSION_STORE=memory` answered `401`, which is what every
-  deployment used to do to everyone signed in.
-
-## Signing out of all sessions (story AA-13)
-
-**Profile → Sign out of all sessions** ends the account's session on every
-browser and device, including the one that asked. Other devices land on the
-login page with an explanation the next time they ask for a page.
-
-Rather than deleting the account's sessions, each session records when it was
-issued and the account carries a cutoff in `users.sessions_valid_from`. Signing out everywhere just stamps that column with
-the current time; `src/auth/session-revocation.js` then refuses any session
-issued before it. That reaches sessions this request never touches, on any
-server instance, and it outlives a restart because the cutoff is in the database.
-
-The cost is one indexed lookup per signed-in request. Signed-out requests, the
-login page included, do not query at all.
-
-This was the only option when sessions lived in memory and could not be listed
-by user. Story AA-71 moved them into a table, so deleting a user's rows is now
-possible &mdash; the cutoff is kept anyway, because it is one check that also
-covers a session saved between the delete and the reply, and it refuses a
-signed-out session even if its row somehow survives.
-
-Two details are easy to undo by accident, so they are worth knowing:
-
-- **The comparison belongs in SQL.** `sessions_valid_from` is a `DATETIME`,
-  which carries no timezone. Reading it into Node turns it into a `Date` in the
-  machine's local zone, so a UTC database and an eastern laptop disagree by four
-  hours and every session is refused forever. The query hands MySQL the session's
-  epoch instead (`sessions_valid_from > FROM_UNIXTIME(? / 1000)`) so both times
-  stay in one zone. `tests/revoke-sessions.test.js` guards this.
-- **Milliseconds matter.** Migration 013 widens the column to `DATETIME(3)`.
-  With whole seconds, a revocation in the same second as a login stored a cutoff
-  that compared as *earlier* than the session it was meant to end, and that
-  session survived.
-
-Run `npm run db:migrate` to apply migrations 012 and 013. There is no new
-setting in `.env`.
-
-### A new password signs the account out elsewhere (story AA-26)
-
-The same cutoff does the work. Changing or resetting a password revokes that
-account's sessions, so a password changed because someone else knows it
-actually locks them out:
-
-- **Profile → Change password** ends sessions on other devices and keeps the
-  one making the change, by stamping it just past the cutoff.
-- **A reset link** ends every session for the account. Nobody is signed in
-  while using the link, and whoever was is exactly who should be signed out.
-- **An admin resetting a password** ends that account's sessions. An admin
-  resetting their own keeps the session they are working in.
-
-A password that is rejected &mdash; the wrong current password, or one that
-fails the complexity rules &mdash; revokes nothing.
-
-Setting a first password from a setup link is deliberately left out: the
-account has no sessions yet, and that flow is covered by story 22255.
-
-## Account lockout (story 22214)
-
-Five failed sign-ins block further attempts for a while. Only failures **since
-the last successful sign-in** count, so signing in successfully clears the
-tally. While locked, the correct password is refused too — that is the point —
-and the message says how many minutes remain. Every blocked attempt is still
-recorded in `login_attempts`.
-
-The lock is worked out from that audit table, so there is nothing to reset by
-hand and it expires on its own. Set `LOGIN_MAX_FAILURES`,
-`LOGIN_FIRST_WAIT_MINUTES` and `LOGIN_LOCKOUT_MINUTES` in `.env` to change the
-policy; `LOGIN_LOCKOUT_MINUTES=1` makes it easy to demonstrate.
-
-### Counted per origin, not per account (story AA-70)
-
-Counting failures by username alone meant anyone who knew a username could keep
-that account locked for as long as they cared to — the account was punished for
-what somebody else did, and a password nobody can use is as good as no account.
-Failures are now counted per `(username, source_ip)` pair, so a lock lands on
-whoever caused it and the real user still signs in from their own machine.
-
-Two details are easy to undo by accident:
-
-- `source_ip <=> ?` is **NULL-safe** equality. Attempts whose origin could not
-  be worked out are counted against each other; with plain `=` they would match
-  nothing and never lock at all.
-- The success that clears the tally is looked up **for the same pair**. A global
-  one would hand an attacker a fresh five guesses every time the real user
-  signed in. `tests/lockout-per-source.test.js` names that case.
-
-The origin comes from `req.ip` (`requestSource` in `src/auth/routes.js`), which
-needs `app.set('trust proxy', 1)` to be the visitor's address rather than the
-load balancer's behind Elastic Beanstalk. An IPv4 address arriving in IPv6 form
-is trimmed back to `203.0.113.7` so the same visitor is one bucket, not two.
-
-A shared office or campus NAT does put colleagues in one bucket, which is the
-known trade-off: being slowed down alongside your neighbours is recoverable,
-being locked out by a stranger is not.
-
-Checked against the live RDS database with `LOGIN_MAX_FAILURES=3`, because
-mocked tests cannot see a timestamp crossing between MySQL and Node (the note
-at the end of this section): guessing from one address answered `429` while the
-real user signed in from another with `302`.
-
-### The wait grows instead of being one fixed block (story AA-70)
-
-The lock at the limit is **1 minute**, and each further failure doubles it — 1,
-2, 4, 8, then 15 — up to `LOGIN_LOCKOUT_MINUTES`. One flat block treated two
-unlike visitors the same: fifteen minutes is a long time to lose over a typo,
-while someone working through a password list is barely inconvenienced by it and
-simply comes back for five more guesses. A doubling wait is cheap for the typo
-and expensive for the list.
-
-Failures are only counted for `LOGIN_LOCKOUT_MINUTES`, which is also the longest
-wait, so sitting out the longest wait empties the tally: **nobody can be locked
-out permanently**, however high the count went. `waitMinutes` relies on
-`2 ** n` being `Infinity` rather than an error, which `Math.min` turns back into
-the cap — there is no special case for an absurd failure count, and
-`tests/lockout-backoff.test.js` pins that down.
-
-The lengths themselves are plain arithmetic on a failure count, so the mocked
-tests do cover them; the one value that crosses between MySQL and Node here is
-the newest failure's timestamp, which this change did not touch.
-
-### Getting back in (story 22215)
-
-Being refused is only half of it, so the sign-in page lists the three ways back
-in rather than just the minutes: wait out the remaining time, reset the password
-(offered as a link to `/forgot-password`, not as prose), or ask an
-administrator. It also says the thing nobody would guess: **another attempt
-before the wait is over restarts it**, because the lock runs from the most
-recent failure. Someone retrying every minute never gets in and would otherwise
-never learn why.
-
-The wording lives in `lockoutMessage` and `lockoutGuidance`
-(`src/auth/lockout.js`). The JSON sign-in route gets the one-line version, since
-a client cannot follow a link. Both stay vague about whether the account exists:
-the lock is checked before any password is, and `login_attempts` records
-usernames that were never real, so a locked reply reads identically either way.
-`tests/lockout-message.test.js` and `tests/lockout-login.test.js` hold that
-property in place — a locked response for an invented username is compared
-character for character against one for a real account.
-
-### An administrator can unlock an account (story AA-72)
-
-**Locked users** (`/admin/locked-users`, in the Users menu) lists the accounts
-that cannot sign in right now, each with an **Unlock** button behind the same
-form token as every other admin action. Unlocking says so and returns to the
-page it was done from; unlocking an account that is not locked changes nothing
-and says that instead.
-
-**Manage users** marks a locked account with a red `locked` chip that links to
-that page, but does not carry the button itself: the question "who is locked
-out?" comes up when somebody calls for help, and answering it should not mean
-reading every row. Both pages get their answer from the same
-`lockedUsernames()`, so they cannot disagree.
-
-The user list has five columns, so it fits a laptop without scrolling:
-**Account** (name, username and email), **Sponsors**, **Role**, **Status** and
-**Actions**. Role and status submit as soon as one is picked and go to the
-usual confirm page; their buttons only show when JavaScript is off.
-
-Clearing the lock needed a decision, because the lock is not stored anywhere:
-it is counted from `login_attempts`. There is no flag to switch off, and the
-two obvious ways are both wrong:
-
-- **deleting the failed attempts** destroys the audit log the course spec
-  requires, along with the evidence of whatever the admin was reacting to;
-- **inserting a successful attempt** puts a lie in that same log.
-
-So an unlock is its own row in `login_unlocks` (migration 017), and the count
-starts after the latest one: nothing is rewritten, and the unlock is itself
-auditable &mdash; which administrator, and when. `tests/lockout-unlock.test.js`
-asserts that no `DELETE` or `UPDATE` ever touches `login_attempts`.
-
-Two consequences worth keeping:
-
-- **It cannot be used to switch the lockout off.** Only failures after the
-  unlock count towards a new lock, so the next run of failures locks the
-  account again.
-- **An unlock covers every origin for that username.** The lock is keyed on
-  `(username, source_ip)` since story AA-70, but an administrator acts on an
-  account and must never be asked to type an address.
-
-The list asks one grouped question for the whole page rather than running a
-lockout check per row, and both that query and the sign-in check hand their
-result to the same `lockFrom()` &mdash; so the badge on the page and the refusal
-at the sign-in form cannot drift apart.
-
-**Checked against the live RDS database**, because mocked tests match on the
-SQL string and never parse it &mdash; a bad correlated subquery would pass every
-one of them and fail on the deployed site. Five failures planted for a username
-nobody owns locked it, the grouped lookup listed it, the unlock cleared it, and
-the row recorded the right administrator. The synthetic rows were deleted
-afterwards; nothing else in `login_attempts` was touched.
-
-`unlocked_at` and `attempted_at` are both `TIMESTAMP`, which MySQL keeps to
-whole seconds, so a failed attempt in the same second as an unlock is not
-counted. That is deliberate: the cost is a guess or two inside one second, on
-an account an administrator has just decided to let back in, and the
-alternative is widening the audit table's own column for nothing else's
-benefit.
-
-**The newest failure is read as epoch milliseconds, deliberately**
-(`UNIX_TIMESTAMP(MAX(attempted_at)) * 1000`). A `DATETIME` comes back from MySQL
-with no timezone attached and Node rebuilds it in the machine's local zone: with
-a UTC database and an eastern laptop, every failure looked four hours in the
-future, so a fifteen-minute lock lasted four hours and the page told people to
-wait 255 minutes. The mocked tests could not see it, because a mock hands back a
-`Date`, which is already unambiguous. The same trap caught `sessions_valid_from`
-earlier; if you touch a timestamp that crosses between MySQL and Node, compare
-it in SQL or carry it as an epoch.
-
-## Role permissions (stories 22251, 22252, 22253)
-
-Every route group guards itself in two steps: no session sends the visitor to
-the login page, and a session with the wrong role is refused.
-
-- **No session** → `rememberAndRedirect()` from `src/auth/return-to.js` saves the
-  page they asked for and redirects to `/login`. After signing in they land back
-  on that page rather than the home page.
-- **Wrong role** → `denyAccess()` from `src/auth/deny.js` renders `views/403.ejs`
-  with a 403: a real page in the site layout naming the role the page needs and
-  the role the account has, plus a link home.
-
-Use `denyAccess(req, res, { needs: 'admin' })` rather than
-`res.status(403).send('...')` so every refusal reads the same. Pass `detail` for
-a case the role name alone does not explain, e.g. a sponsor account that is not
-linked to an organization yet.
-
-`tests/protected-routes.test.js` checks one page per route group, so a new group
-added without a guard fails there. `tests/denied-access.test.js` covers the
-wrong-role page for each role.
-
-### The JSON API (`/api/*`)
-
-API routes use `requireApiLogin` and `requireApiRole(...)` from
-`src/auth/api-guard.js` instead, so a refused call gets a status and a JSON body
-rather than a login page it cannot read: **401** when signed out, **403** for the
-wrong role. `POST /api/users` and `POST /api/sponsors` are admin-only;
-`GET /api/about` is public.
-
-Endpoints that act on "your" account take the id from `req.session.user.id`,
-never from the request body, so a caller cannot aim them at someone else.
-Covered by `tests/api-permissions.test.js`.
+1. Install Node.js (v20+) and MySQL Community Server, then `npm install`.
+2. Copy `.env.example` to `.env` and fill in your MySQL values (`DB_HOST=localhost`,
+   `DB_NAME=gooddriver`, your `DB_USER`/`DB_PASSWORD`, any string for `SESSION_SECRET`).
+3. `npm run db:setup` creates the database, `npm run db:migrate` applies every migration.
+4. `npm run db:seed` creates driver1 / sponsor1 / admin1. Their passwords come from
+   `SEED_ADMIN_PASSWORD`, `SEED_SPONSOR_PASSWORD` and `SEED_DRIVER_PASSWORD` in `.env`,
+   never the repo. Running it against the shared database resets those three passwords.
+5. `npm run dev` serves http://localhost:3000.
+
+## Sessions (stories AA-5, AA-6, AA-12, AA-71)
+
+- **Idle timeout:** 30 minutes (`SESSION_IDLE_MINUTES`; `0.25` for a demo). The login page
+  then says why the visitor was signed out.
+- **Warning:** a countdown appears 5 minutes before (`SESSION_WARNING_MINUTES`, capped at
+  half the idle window). **Stay signed in** posts to `/session/keep-alive`. The browser
+  only mirrors the server's clock, so with scripts off the session still expires the same.
+- **Stored in MySQL** (`sessions`, migration 016, `src/auth/session-store.js`), so a deploy
+  or a second instance signs nobody out. Rows outlive the idle limit (`SESSION_ROW_HOURS`,
+  default 24) so an expired visitor can still be told why, and are pruned hourly
+  (`SESSION_PRUNE_MINUTES`) by `src/server.js`. Tests set `SESSION_STORE=memory`.
+- **Trap:** expiries stay in SQL (`FROM_UNIXTIME(? / 1000)` against `NOW()`). A `DATETIME`
+  read into Node is rebuilt in the machine's zone, hours off from a UTC database.
+
+## Signing out of all sessions (stories AA-13, AA-26)
+
+**Profile → Sign out of all sessions** stamps `users.sessions_valid_from` (migrations
+012, 013), and `src/auth/session-revocation.js` refuses any session issued before it, on
+any device or server. The comparison is done in MySQL, to the millisecond: whole seconds
+let a revocation in the same second as a sign-in miss it.
+
+A password change uses the same cutoff (AA-26): your own change signs out other devices and
+keeps this one, a reset link signs out everyone, and an admin reset signs out that account.
+A refused change revokes nothing.
+
+## Account lockout (stories AA-14, AA-15, AA-70, AA-72)
+
+- **The rule:** failed sign-ins since the last success, per `(username, source_ip)`. The
+  wait at the limit is 1 minute and doubles with each further failure, up to
+  `LOGIN_LOCKOUT_MINUTES`. Tune with `LOGIN_MAX_FAILURES` (5), `LOGIN_FIRST_WAIT_MINUTES` (1)
+  and `LOGIN_LOCKOUT_MINUTES` (15).
+- **Per source (AA-70):** a stranger guessing a username locks only themselves, and the
+  real user still signs in from their own machine. `source_ip <=> ?` is NULL-safe, so
+  unknown origins count against each other. A shared NAT shares a bucket, the accepted
+  trade-off. `trust proxy` makes `req.ip` the visitor, not the load balancer.
+- **Nothing is stored:** the lock is counted from `login_attempts`, so it expires on its
+  own, and the counting window equals the longest wait, so nobody is locked out for good.
+- **The page (AA-15)** offers waiting, a reset link, or an admin, warns that retrying
+  restarts the wait, and reads the same whether or not the account exists.
+- **Unlock (AA-72):** **Users → Locked users** lists who is locked, and Manage users marks
+  them. An unlock adds a `login_unlocks` row (migration 017) rather than editing the audit
+  log, covers every source for that username, and the next run of failures locks again.
+- **Trap:** the newest failure is read as epoch ms. As a `DATETIME` it once turned a
+  15 minute lock into four hours.
+
+## Role permissions (stories AA-45, AA-46, AA-47)
+
+Every route group refuses a visitor with no session (`rememberAndRedirect()`, which saves
+the page they wanted, AA-10) and a session with the wrong role (`denyAccess()`, a real 403
+page naming both roles). Use `denyAccess(req, res, { needs: 'admin', detail })` rather than
+a bare `res.status(403)`.
+
+`/api/*` uses `requireApiLogin` and `requireApiRole(...)` instead, answering **401** or
+**403** in JSON. `POST /api/users` and `/api/sponsors` are admin-only, `/api/about` is
+public, and profile endpoints act on the session's account, never an id in the body.
 
 ## Sprint one: driver sponsor applications
 
@@ -407,330 +133,63 @@ stories. To demonstrate a nonzero balance locally, update a test membership's
 The React frontend in `client/` is separate from these Express/EJS driver pages.
 Continue using http://localhost:3000 for the driver application flow.
 
-## Creating users (story 22255)
+## Accounts and passwords (stories AA-20 to AA-29, AA-48 to AA-50, AA-79)
 
-An admin creates users at **/admin/create-user**. Leaving the password blank
-creates the account without a usable password and issues a one-time setup link,
-shown on the page and written to the server log as an email (the mailer's
-default `console` transport — nothing is actually sent). The new user opens the
-link, chooses their own password, and is sent to the login page.
+**Creating users (AA-48):** an admin creates users at **/admin/create-user**. A blank
+password issues a one-time setup link instead, shown on the page and emailed. Links last
+48 hours (`SETUP_LINK_HOURS`); Manage users offers a fresh one to accounts that never
+finished setup (AA-50).
 
-Links expire after 48 hours; set `SETUP_LINK_HOURS` in `.env` to change that.
-A link works once: reusing it shows a "no longer works" page.
+**Forgot password (AA-20):** emails a random link, stored as a SHA-256 hash, good for 30
+minutes and once; a new one retires the old. An account gets 3 links per 15 minutes
+(`RESET_LINK_MAX_REQUESTS`, `RESET_LINK_WINDOW_MINUTES`), and a refused request reads the
+same as an accepted one, so the page never reveals whether an account exists.
 
-### Reset links are emailed (story 22222)
+**One place writes passwords:** `updateUserPassword()` in `src/users/store.js`, for the
+profile form, admin reset, reset link and setup link. Every rule below lives there:
 
-**Forgot your password?** on the sign-in page takes a username, and a link to
-choose a new password is emailed to the address on the account. The link is
-random, stored only as a SHA-256 hash, expires after 30 minutes and works
-once; issuing one retires any earlier unused link, so at most one is live.
+- **No reuse (AA-29, AA-79):** the current password or any of the last
+  `PASSWORD_HISTORY_LIMIT` (5) is refused. `password_history` (migration 021) is the only
+  table with old hashes, a few per account; an admin-chosen first password is remembered too.
+- **Waiting links die (AA-23, AA-27):** any unused setup link or reset link is spent,
+  the setup link *before* the new hash is stored.
+- **Audited and announced (AA-25):** an audit row with how and by whom, then an email
+  naming the method. A setup link is the one quiet method. A dead mail server never undoes
+  the change.
+- **Signs out elsewhere (AA-26):** see Signing out of all sessions.
 
-Mail goes through `sendMail()` (`src/mail/mailer.js`), which has a real `smtp`
-transport using nodemailer. `MAIL_TRANSPORT` chooses: `console` stays the
-default so a fresh checkout needs no mail settings and still shows the link in
-the server log. With `smtp` selected but settings missing, the app **says which
-ones are missing and falls back to the log** &mdash; a link that reaches
-neither the inbox nor the log is the worst of both. Only the names of the
-settings are ever logged, never the values; one of them is the password.
+**Mail:** `sendMail()` (`src/mail/mailer.js`). `MAIL_TRANSPORT=console` (default) writes
+mail to the log; `smtp` sends it, and with settings missing names them and falls back to
+the log. The deployed site uses Gmail: `MAIL_PASSWORD` must be a Google **app password**,
+`MAIL_FROM` the same address. `npm run mail:test -- you@example.com` sends the account
+notices to a real inbox.
 
-The connection has explicit timeouts (10s connect, 10s greeting, 15s socket).
-A visitor is waiting on this request, and an SMTP server that accepts the
-connection and then goes quiet would otherwise hold the page open for minutes.
-A send that fails is logged and recorded as undelivered, and the thing that
-triggered it still succeeds: an account is created whether or not its mail got
-out.
+## Profile and contact details (stories AA-35 to AA-41, AA-76, AA-78)
 
-Every successful send logs one line, `[mail] Sent "<subject>" to r***@example.com
-<message id>`, so the live log shows what went out. An account with no email
-address on file is not handed to the SMTP server, which could only refuse it:
-the log says `[mail] "<subject>" was not sent: no email address on file.` The
-create-user pages and bulk upload say whether each setup email was sent, and
-always show the setup link too, so a link can be passed on by hand.
+- **Profile → Edit** changes name, email and an optional phone (migration 027). A changed
+  name or phone is emailed to the account (AA-37).
+- **A new email waits for its own link (AA-38, AA-39):** the address only changes once the
+  link sent to it is opened (`email_changes`, migration 028), and the old address is told.
+  The profile shows the change waiting, with Resend and Cancel.
+- **Account activity** (`/profile/activity`, AA-76, AA-78): recent sign-ins with where they
+  came from, and what an administrator changed on the account.
 
-**The deployed site sends through Gmail.** The Elastic Beanstalk environment
-uses `MAIL_TRANSPORT=smtp`, `MAIL_HOST=smtp.gmail.com`, `MAIL_PORT=587`, and the
-team's Gmail account. Things that matter with Gmail:
+## Audit log (stories AA-55, AA-57 to AA-60)
 
-- `MAIL_PASSWORD` must be a **Google app password** for `MAIL_USER`, the 16
-  letters Google shows once, not the account's normal password. App passwords
-  need 2-Step Verification on the account, and changing the account's Google
-  password revokes them, so a new one is needed after that.
-- `MAIL_FROM` should be the same Gmail address. Gmail replaces any other From
-  address with the account's own unless it is set up as an alias.
-- A wrong password fails with `535 Username and Password not accepted`, logged
-  as `Could not send mail to ...`.
-- Personal Gmail accounts can send to roughly 500 recipients a day.
-- Mail to a university or work address may land in spam the first time.
-
-#### Checking it reaches a real inbox
-
-`npm run mail:test -- you@example.com` sends the account notices (story
-22227) to an address you choose, through the SMTP settings in `.env`. Add
-`password` or `email` to send just one of them.
-
-It touches no database and changes nobody's password: the notice functions are
-handed a made-up account row whose address is the recipient, so the text that
-arrives is composed by the same code the app runs. It refuses up front when a
-`MAIL_*` setting is missing &mdash; naming only the settings, never the values
-&mdash; because `sendMail()` would otherwise fall back to the log and the
-script would report a success that delivered nothing. A send that Gmail
-refuses exits non-zero and says so, with a hint when the cause is the app
-password.
-
-#### The form cannot be used to fill an inbox
-
-Anyone can post a username to `/forgot-password` as often as they like, and
-every post used to be another email to somebody who never asked for one. An
-account can now be sent **3 links per 15 minutes** (`RESET_LINK_MAX_REQUESTS`,
-`RESET_LINK_WINDOW_MINUTES`); a few in a row are legitimate, since the first
-may have gone to spam.
-
-The count comes from the `password_resets` rows the requests already leave
-behind, so there is no new table and nothing to clean up, and the comparison
-stays in SQL against the database's own clock.
-
-**A refused request looks exactly like an accepted one.** "Too many requests"
-would answer the question the rest of this page works to refuse: whether that
-account exists. The refusal is visible in the server log instead, and
-`tests/forgot-password-limit.test.js` compares the two responses body for body,
-and against the response for a username that was never real.
-
-What this does not cover: someone cycling through *different* usernames. That
-needs the request's origin, which `password_resets` does not record &mdash; a
-column and a migration, worth its own story rather than being tacked on here.
-
-### Audit log (stories AA-55, AA-57, AA-58, AA-59, AA-60)
-
-Admins read everything the system audits on one page, **Audit log**
-(`/admin/audit-log`), newest first. It filters by category, sponsor, date range
-and account, and **Download CSV** exports every row for the current filters.
-
-Sponsors get the same page at `/reports/audit-log`, limited to their own
-drivers and organization: no sponsor or account filter, and no sign-in address.
-
-Each event is stored once:
+**Audit log** (`/admin/audit-log`; sponsors at `/reports/audit-log`, limited to their own
+drivers) lists every audited event newest first, with filters and a CSV download. Each
+event is stored once, and `findEvents` reads them as one list:
 
 | Category | Stored in |
 |---|---|
 | Sign-in attempts | `login_attempts` |
 | Point changes | `point_transactions` |
 | Sign-in unlocks | `login_unlocks` |
-| Password changes, driver application decisions, account changes (role, status, sponsorship), invoice emails | `audit_events` |
+| Passwords, application decisions, account changes, invoice emails | `audit_events` (migration 024) |
 
-`findEvents` in `src/audit/log.js` reads all four as one list. `recordEvent` in
-the same file is the only thing that writes `audit_events`.
-
-- An event records who did it, whose account it was about, the sponsor if there
-  is one, and a detail. Never a password or a hash.
-- When an admin is impersonating someone, the admin is recorded as who did it.
-- The database sets the time, not the app.
-- If an audit write fails, it is logged to the server console and the action
-  still completes.
-- Audit rows cannot be edited or deleted. A database trigger on each of the
-  four tables refuses `UPDATE` and `DELETE`, whoever runs it; only inserts work.
-
-**Before deploying:** run `npm run db:migrate`. Migration 024 creates
-`audit_events`, copies the old `password_changes` rows into it, and drops the
-unused `admin_actions` table. Migration 025 adds the triggers.
-
-### Account activity (stories AA-76, AA-78)
-
-**Profile -> Account activity** (`/profile/activity`) shows, for the signed-in
-account only:
-- **Recent sign-ins**: the last 20 attempts, failed ones included, with the
-  address each came from
-- **Changes by an administrator**: password resets, role and status changes,
-  sponsorships, points, and unlocks. A change counts as an admin's when the
-  person who made it is an admin now
-
-Both read the audit log. No migration.
-
-### The owner is told when a password changes (story 22227)
-
-Every password change emails the account: **what changed, when, and how**, with
-nothing a thief could use &mdash; never the password, never its hash, never a
-token. The wording differs per method, because "was that reset mine?" can only
-be answered if a change the owner made reads differently from one made for
-them: from your profile page, by an administrator, or using a reset link.
-
-Without this, a stolen reset is silent. An attacker with access to an inbox
-resets the password, and the real user's first clue is their own password
-failing &mdash; after the attacker has already been in.
-
-Like the audit row and the setup-link voiding, the notice hangs off
-`updateUserPassword()` rather than the four routes that set a password: a
-notice each route has to remember is one that goes missing the first time a
-fifth path appears, and the path that forgets would be the one worth using.
-The wording lives in `src/auth/password-notice.js`, which never touches the
-database &mdash; the store passes it the account row it has already loaded.
-
-A **setup link is the one quiet method**: whoever used it is the person
-choosing the password and is still in front of the form. Everything else is
-announced, including a method this code does not recognise, so silence is never
-the default. An account with no address on file logs a line and sends nothing,
-rather than mailing the `(no email on file)` placeholder at a real SMTP server.
-
-Sending cannot fail the change. `sendMail()` already turns a dead mail server
-into a logged error, so a password the owner asked to change stays changed even
-when the notice does not go out &mdash; `tests/password-change-notice.test.js`
-covers that with a transport that throws.
-
-The timestamp is this process's clock, formatted in UTC and labelled as such.
-Reading `occurred_at` back out of the audit row would mean a MySQL `DATETIME`
-crossing into Node, which has already cost this app two fixes; the mail is
-composed within a second of the write, which is close enough for a human
-deciding whether they recognise the change.
-
-The "this was not you" link needs `APP_BASE_URL`, since there is no request
-here to borrow a host from. Without it the mail names the **Forgot password**
-link on the sign-in page instead of pointing at a `localhost` URL the reader
-cannot open.
-
-#### A changed address is announced to the old one
-
-The notice above is only worth something if the address it goes to cannot be
-swapped quietly first. It could: someone with a session points the account at
-their own inbox, uses **Forgot your password?**, and receives both the reset
-link and the warning about it. The owner hears nothing at any point.
-
-So changing the email on an account mails **the address being replaced**, which
-is the last one that still reaches the owner. It shows both addresses, says a
-signed-in session made the change, and says to tell an administrator &mdash;
-not to reset the password, which no longer helps once the links go elsewhere.
-
-`notifyEmailChanged()` (`src/auth/contact-notice.js`) hangs off
-`updateUserContact()`, the one function all three editing paths go through (the
-profile page, the JSON profile endpoint, and the member page). It needs no
-query of its own: that function already loads the account before and after the
-write, so the notice is handed both rows. Nothing is sent when only the name
-changed, when the address was resubmitted unchanged, when the account had no
-address to begin with, or when the write was refused as a duplicate &mdash;
-`tests/email-change-notice.test.js` covers each.
-
-### Setting a password voids the setup link (story 22225)
-
-An unused setup link dies the moment the account gets a password, however that
-happens: the admin's **Reset**, the user changing their own password, a reset
-by emailed link, or claiming the account through a different link.
-
-It used to survive. An account created with a link and then given a password
-another way &mdash; most likely the visitor ignoring the link and using "forgot
-password" instead &mdash; kept a working setup link until it expired, and
-anyone holding that link (a forwarded email, a shared inbox, the server log it
-is printed to) could set the password again and take the account over.
-
-The voiding lives in `updateUserPassword()` (`src/users/store.js`), not in the
-four routes that call it. Claiming an account used to write its own hash and
-its own `UPDATE`, so the first commit of this story routed that through the
-same function: there is now exactly one place in the codebase where a password
-is written, and anything that must happen whenever one is set has one home. A
-fifth path cannot forget it.
-
-**The link is spent before the new password is stored**, deliberately. If the
-write fails in between, the worst case is a spent link an administrator can
-resend. The other order fails the wrong way round: a failed void leaves a live
-link to an account whose password has just changed, which is the hole this
-closes. `tests/setup-link-voided.test.js` pins the order down, because it reads
-like an arbitrary choice and is not one.
-
-Voiding marks the row used; it never deletes it. The record that a link was
-issued is part of the account's history.
-
-### Setting a password voids a pending reset link (story AA-27, 22229)
-
-The same thing, for the other kind of link. Someone asks for a reset link, then
-gets back into the account another way &mdash; remembers the password, or an
-administrator resets it &mdash; and changes the password. The emailed link was
-still sitting in the inbox, and until this story it still worked.
-
-It lives in the same place and for the same reason:
-`invalidateResetTokens()` (`src/auth/password-reset.js`) is called from
-`updateUserPassword()`, so all four password paths get it without knowing about
-it. The link being used *right now* is already spent by the time that runs, so
-a reset through a link voids only the others.
-
-`tests/reset-link-voided.test.js` keeps real `password_resets` rows with a real
-`used_at`, so a voided link genuinely returns 404 rather than merely proving a
-statement ran. It also pins what a void must **not** break: a refused change
-(wrong current password, or one that fails the rules) leaves the link alive,
-and one account's change never touches another's link.
-
-### A password cannot be reused (stories AA-29 22232, AA-79 28211)
-
-A new password has to be a new password. The rule is **the password in force
-now, plus the last five that account has had**, and it is one question asked in
-one place: `matchesRecentPassword()` in `src/users/store.js`, called from
-`updateUserPassword()` before anything is written.
-
-The current password is read from `users` and the rest from `password_history`,
-even though the current hash is normally the newest history row too. `users` is
-the authority on what the password *is*, so the half of the rule that matters
-most does not depend on the newer table being complete: an account created with
-a password, or one whose rows predate migration 021, is still refused its
-current password.
-
-**Where the old hashes live.** `password_history` (migration 021) is the one
-table in the app that keeps hashes a password no longer in use.
-The audit log deliberately holds none &mdash; a log read by
-administrators should not double as a pile of material to crack. The cost of
-having such a table is worth being plain about: a stolen copy is a set of
-bcrypt hashes someone can work on offline. Three things keep it small.
-
-* Hashes only, written by the same helper as the live password, so bcrypt cost
-  12 protects them equally.
-* Bounded. `PASSWORD_HISTORY_LIMIT` (`src/auth/password-policy.js`) is five, and
-  it does both jobs: the app compares against five and keeps five, deleting
-  older rows as it goes, so the table cannot hold an old hash the rule would
-  never look at.
-* Migration 021 seeds each account's current hash once, so the password an
-  account had *before* the table existed cannot be set straight back after one
-  change. `NOT EXISTS` makes that fill safe to rerun, which matters because
-  `npm run db:migrate` applies every file on every run &mdash; see
-  [Database changes come first, and on RDS](#database-changes-come-first-and-on-rds).
-
-**Two forms check earlier than the store does.** The emailed-link form
-(`POST /reset-password/:token`) asks before it spends the token, because the
-link is the only way back onto that page: getting this wrong has to cost a
-retry, not the link. The profile form compares the two strings it was given,
-because it is the one form that knows the current password, and so can name
-that mistake precisely instead of reporting the general rule. Both are
-shortcuts to a friendlier message, not the rule itself &mdash; the store still
-refuses it if a route forgets.
-
-**What it costs.** Every accepted password change now runs up to six bcrypt
-comparisons before the hash itself, which is a second or two on a small
-instance. That is the main reason the limit is five and not fifty. A password
-change is rare enough to afford it; nothing else in the app pays it.
-
-**An account also remembers the password it was created with.** `createUser()`
-is the one place other than `updateUserPassword()` that writes a hash, and it
-has to be: there is no account to update yet. So it records too, straight after
-the `INSERT` that gives it an id. Without that, the password an administrator
-typed on the create-user page was forgotten the moment the user chose their own
-and could be set straight back &mdash; the current-password half of the rule
-covered it only until the first change. An account created *without* a password
-(a bulk upload, or "send a setup link instead") records nothing: the
-`!no-password-set` placeholder it stores is not a hash of anything, so a row
-for it could never match.
-
-**What the rule does not reach** is anything past the fifth. Those rows are
-deleted, so there is nothing left to compare against and the password becomes
-usable again. The limit is a real edge, and
-`tests/password-reuse-refused.test.js` tests it as one rather than pretending
-otherwise.
-
-**It tells you that a password was used.** The admin reset page says so of the
-account it is resetting, and the emailed-link page says so of the account that
-link belongs to. That is a deliberate trade: the message has to be actionable,
-and both audiences can already take the account over by other means &mdash; an
-administrator through impersonation, a link holder through the link. It is
-still a way to confirm a guessed password, which matters if the person reuses
-that password elsewhere.
-
-Tests: `tests/password-history.test.js` for the recording and the pruning, with
-an in-memory table so pruning is real; `tests/password-reuse-refused.test.js`
-for the refusals on all three forms plus the two edges above;
-`tests/same-password-refused.test.js` for the current-password half on its own.
+`recordEvent` is the only writer: the database sets the time, an impersonating admin is
+recorded as the actor, never a password or hash, and a failed write never stops the action.
+Triggers (migration 025) refuse `UPDATE` and `DELETE` on all four tables.
 
 ## Driver point history (DF-17, DF-20, DF-22)
 
@@ -861,56 +320,28 @@ used, not a live price.
 Drivers still cannot buy for themselves. Whoever builds that should call
 `adjustPoints()` with `purchase` the same way.
 
-## Framing and script injection (story 28199, AA-74)
+## Security headers (story AA-74)
 
-Every response carries four headers, set in `src/security-headers.js` and
-mounted ahead of every route in `src/app.js`:
+`src/security-headers.js` sets these on every response:
 
-| Header | What it stops |
+| Header | Stops |
 | --- | --- |
-| `Content-Security-Policy` | Framing, and any script the app did not serve |
-| `X-Frame-Options: DENY` | Framing, for an older browser that ignores the policy |
-| `X-Content-Type-Options: nosniff` | A response being treated as a script because of how it looks |
-| `Referrer-Policy: no-referrer` | A reset or setup link leaking in a Referer header |
+| `Content-Security-Policy` | framing, and any script the app didn't serve |
+| `X-Frame-Options: DENY` | framing, in older browsers |
+| `X-Content-Type-Options: nosniff` | a response being run as a script |
+| `Referrer-Policy: no-referrer` | reset and setup links leaking to other sites |
 
-The policy allows scripts only from this app (`script-src 'self'`), with no
-inline exception. That is what makes it worth having: a value that escapes
-escaping and lands in a page as `<script>` or `onclick=` has nothing that will
-run it. Keeping that true has one rule for everyone working on the views:
-
-**No `<script>` blocks and no `on...=` attributes in templates.** Put the
-behavior in a file under `public/` and reach it from the markup with a `data-`
-attribute. Examples in `public/site.js`: `data-autosubmit` on a filter dropdown,
-`data-confirm="..."` on a form that asks before deleting, `data-select-on-focus`
-on a setup link, and `data-submit-once` on the purchase confirmation. The
-invoice's print button uses `data-print` in `public/report.js`.
-
-Images are allowed from this app, `data:` URIs, and the product service's image
-host only (see the catalog section).
-
-Inline `style="..."` attributes are still allowed (`style-src` keeps
-`'unsafe-inline'`), because several pages use them and the risk from a style is
-far smaller than from a script. Tightening that is a later story.
-
-To see it work: `curl -I http://localhost:3000/login` shows the headers, and an
-`<iframe src="http://localhost:3000/login">` on any page renders empty with a
-console message naming `frame-ancestors`.
-
-One known gap: Express answers an unmatched URL with its own 404 handler, which
-replaces the policy with its own stricter `default-src 'none'`. That one has no
-`frame-ancestors`, so a 404 page is protected by `X-Frame-Options` alone.
-`tests/security-headers.test.js` pins that behavior so a change to it is noticed.
+**No `<script>` blocks or `on...=` attributes in templates.** Put behaviour in `public/`
+and hook it with a `data-` attribute (`data-autosubmit`, `data-confirm`, `data-show-for`
+in `public/site.js`). Inline `style=` is still allowed. `curl -I http://localhost:3000/login`
+shows the headers.
 
 ## Automated Testing
 
-Story 23794 uses Vitest and supertest for automated testing. Test files go in `tests/`
-(lowercase) and end in `.test.js`. No database is needed; tests mock the db layer.
-
-`tests/helpers/harness.js` is a shared fake database for tests that sign in: it
-answers the queries every request runs (users, sign-in attempts, sessions, password
-history, reset and setup links, audit rows) and throws on any query it doesn't know.
-A test file passes `answers` for its own queries. Under Vitest, passwords are hashed
-at bcrypt cost 4 instead of 12 so the suite stays fast.
+Vitest and supertest, `tests/**/*.test.js`, no database: tests mock the db layer.
+`tests/helpers/harness.js` is a shared fake database for tests that sign in. It answers the
+queries every request runs and throws on any it doesn't know, and a file adds its own with
+`answers`. Under Vitest passwords hash at bcrypt cost 4, not 12, to keep the suite fast.
 
 ### Run all tests
 ```bash
