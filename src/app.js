@@ -27,7 +27,6 @@ const db = require('./db');
 const ruleData  = require('./sponsors/rules');
 const {listOtherRulesets} = require('./sponsors/rules');
 const { createUser,updateUserContact, updateUserStatus, DuplicateError, deleteAccount } = require('./users/store');
-const { recordEvent } = require('./audit/log');
 const { issueSetupToken, setupLinkFor, linkLifetimeHours } = require('./auth/setup-tokens');
 const { listDriversForSponsor, listSponsorAccounts, findOrgMember } = require('./sponsors/accounts');
 const { POLICIES, getBalancePolicy, setBalancePolicy } = require('./sponsors/balance-policy');
