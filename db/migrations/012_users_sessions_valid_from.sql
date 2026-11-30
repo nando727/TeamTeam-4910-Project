@@ -1,13 +1,4 @@
--- Signing out of every session at once (backlog AA-13).
---
--- Sessions live in memory, so there is no list of them to delete. Instead each
--- session records when it was issued, and anything issued before this
--- timestamp is refused. Setting it to NOW() ends every session for that
--- account, on every device and every server instance.
---
--- Runs after 011 (via `npm run db:migrate`). Safe to rerun: MySQL has no
--- ADD COLUMN IF NOT EXISTS, so the ALTER only runs when the column is missing.
--- NULL means "nothing has been revoked", so existing sessions keep working.
+-- aa-13 sessions issued before this are refused; NULL means nothing revoked. Safe to rerun.
 
 SET @sessions_valid_from_exists := (
   SELECT COUNT(*) FROM information_schema.COLUMNS

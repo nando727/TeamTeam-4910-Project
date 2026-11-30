@@ -19,9 +19,7 @@ const { requestSource } = require('./request-source');
 
 const router = express.Router();
 
-// Audit requirement: every login attempt is recorded (date, username, success).
-// A source that cannot be determined is stored as NULL rather than dropping
-// the record: an unattributable attempt still has to be audited.
+// every attempt is audited; an unknown source is stored as NULL, never dropped
 async function recordLoginAttempt(source, username, success) {
   await db.query(
     'INSERT INTO login_attempts (username, success, source_ip) VALUES (?, ?, ?)',
@@ -29,8 +27,7 @@ async function recordLoginAttempt(source, username, success) {
   );
 }
 
-// Story 22205: an account an admin has disabled or revoked cannot sign in, even
-// with the right password. Returns null when the account may proceed.
+// aa-7 a disabled or revoked account can't sign in, even with the right password
 function accessDeniedMessage(user) {
   if (user.status === 'revoked') {
     return 'This account has been revoked. Contact an administrator if you believe this is a mistake.';
@@ -48,18 +45,18 @@ const SIGNED_OUT_REASONS = {
   revoked: 'Access for your account was revoked and you have been signed out. Contact an administrator.',
   missing: 'Your account no longer exists and you have been signed out.',
   role: 'Your account role changed and you have been signed out. Sign in again.',
-  // Backlog AA-13: this device was signed out from somewhere else.
+  // aa-13 signed out from another device
   everywhere: 'You were signed out of all sessions. Please log in again.',
 };
 
 router.get('/login', (req, res) => {
   if (req.session.user) return res.redirect('/');
-  // aa-6 say why they were signed out instead of showing a bare form.
+  // aa-6 say why they were signed out
   let notice = null;
   if (req.query.expired) {
     notice = `You were signed out after ${idleLimitLabel()} of inactivity. Please log in again.`;
   } else if (req.query.setup) {
-    // Story 22255: arriving here after choosing a password from a setup link.
+    // aa-48 back from a setup link
     notice = 'Your password is set. Please log in.';
   } else if (req.query.reset === 'done') {
     // Forgot-password flow: they just chose a new password from a reset link.
@@ -84,21 +81,18 @@ router.post('/login', async (req, res, next) => {
       });
     }
 
-    // Story AA-70: the lock and the audit record use the same origin, worked
-    // out once so they can never disagree about where the request came from.
+    // aa-70 worked out once, so the lock and the audit row agree on the source
     const source = requestSource(req);
 
-    // Story 22214: refuse before checking the password, so a locked account
-    // can't be tested against. The attempt is still audited below.
+    // aa-14 refused before the password is checked, so a locked account can't be tested against
     const lockout = await checkLockout(username, source);
     if (lockout.locked) {
       await recordLoginAttempt(source, username, false);
-      // Story 22215: the page shows the ways back in, with the reset as a link
-      // rather than as prose. The JSON route below still gets one sentence.
+      // aa-15 the page offers the reset as a link, the JSON route gets one sentence
       return res.status(429).render('login', { error: null, lockout: lockoutGuidance(lockout) });
     }
 
-    // Role comes from the database — the form never asks for a user type.
+    // the role comes from the database, never the form
     const rows = await db.query(
       'SELECT id, username, password_hash, role, status, sponsor_id FROM users WHERE username = ?',
       [username]
@@ -107,13 +101,11 @@ router.post('/login', async (req, res, next) => {
     const valid = user && (await verifyPassword(password, user.password_hash));
     const denied = valid ? accessDeniedMessage(user) : null;
 
-    // A blocked account is an unsuccessful login, so the audit log records it
-    // as a failure even though the password was correct.
+    // a blocked account is a failed sign-in, even with the right password
     await recordLoginAttempt(source, username, Boolean(valid) && !denied);
 
     if (!valid) {
-      // Same message for unknown user and wrong password, so the form
-      // doesn't reveal which usernames exist.
+      // the same message for an unknown user and a wrong password
       return res.status(401).render('login', {
         error: 'Incorrect username or password.',
       });
@@ -123,18 +115,16 @@ router.post('/login', async (req, res, next) => {
       return res.status(403).render('login', { error: denied });
     }
 
-    // Read before regenerate(), which throws the old session data away.
+    // read before regenerate() throws the old session away
     const destination = takeReturnTo(req.session.returnTo);
 
-    // New session ID on login so a pre-login session can't be reused.
+    // a new session id, so a pre-login session can't be reused
     req.session.regenerate((err) => {
       if (err) return next(err);
       req.session.user = { id: user.id, username: user.username, role: user.role, sponsorId: user.sponsor_id };
       req.session.lastActivity = Date.now();
-      // Backlog AA-13: when this session began, so "sign out everywhere" can
-      // tell it from one issued before the account's cutoff.
       req.session.issuedAt = Date.now();
-      // Story 22208: back to the page they asked for, or their homepage.
+      // aa-10 back to the page they asked for
       res.redirect(destination);
     });
   } catch (err) {
@@ -158,7 +148,6 @@ router.post('/api/login', async (req, res, next) => {
 
     const source = requestSource(req);
 
-    // Story 22214: same lockout rule on the JSON route.
     const lockout = await checkLockout(username, source);
     if (lockout.locked) {
       await recordLoginAttempt(source, username, false);
@@ -174,8 +163,6 @@ router.post('/api/login', async (req, res, next) => {
     const valid = user && (await verifyPassword(password, user.password_hash));
     const denied = valid ? accessDeniedMessage(user) : null;
 
-    // A blocked account is an unsuccessful login, so the audit log records it
-    // as a failure even though the password was correct.
     await recordLoginAttempt(source, username, Boolean(valid) && !denied);
 
     if (!valid) {
@@ -196,8 +183,6 @@ router.post('/api/login', async (req, res, next) => {
       if (err) return next(err);
       req.session.user = { id: user.id, username: user.username, role: user.role, sponsorId: user.sponsor_id };
       req.session.lastActivity = Date.now();
-      // Backlog AA-13: when this session began, so "sign out everywhere" can
-      // tell it from one issued before the account's cutoff.
       req.session.issuedAt = Date.now();
       res.json({ success: true, role: user.role });
     });
@@ -206,8 +191,7 @@ router.post('/api/login', async (req, res, next) => {
   }
 });
 
-// Story 22202: destroy the server-side session so the old cookie is worthless.
-// POST only, so a link or a prefetch can't sign someone out.
+// aa-4 POST only, so a link or prefetch can't sign someone out
 router.post('/logout', (req, res, next) => {
   if (!req.session.user) return res.redirect('/login');
   req.session.destroy((err) => {
@@ -242,8 +226,7 @@ router.post('/impersonate/stop', requireFormToken, (req, res) => {
 // ---- Forgot password -----------------------------------------------------------
 
 function renderForgot(req, res, { username = '', error = null, sent = false, status = 200 } = {}) {
-  // Read per render, not at startup: the deployed environment can gain mail
-  // settings without the code changing, and the page has to keep up.
+  // read per render, the deployed environment can gain mail settings without a code change
   return res.status(status).render('forgot-password', {
     username, error, sent, expiryMinutes: EXPIRY_MINUTES, mailConfigured: mailIsConfigured(),
   });
@@ -266,10 +249,7 @@ router.post('/forgot-password', async (req, res, next) => {
     // Only active accounts get a link, but the page says the same thing either
     // way so it cannot be used to discover which usernames exist.
     if (user && user.status === 'active') {
-      // Story AA-20: enough links for now. The visitor is told the same thing
-      // either way -- a "too many requests" message here would answer the
-      // question the rest of this page refuses to answer, which is whether
-      // the account exists. The server log is where this is visible.
+      // aa-20 the visitor is told the same thing either way, or the page would reveal the account exists
       if (await requestsExhausted(user.id)) {
         console.log(`[password-reset] ${user.username} has reached the request limit; no link sent`);
       } else {
@@ -320,10 +300,7 @@ router.post('/reset-password/:token', async (req, res, next) => {
     if (!problems.length && newPassword !== confirmPassword) problems.push('The new password and confirmation do not match.');
     if (problems.length) return renderReset(req, res, reset, { error: problems.join(' '), status: 400 });
 
-    // Stories 22232 (AA-29) and 28211 (AA-79): refuse a password this account
-    // has had recently. Checked here, before the token is spent, because the
-    // link is the only way back into this page -- getting this wrong has to
-    // cost a retry and not the link.
+    // aa-29, aa-79 checked before the link is spent, so a mistake costs a retry, not the link
     if (await matchesRecentPassword(reset.userId, newPassword)) {
       return renderReset(req, res, reset, {
         error: 'This account has used that password before. Choose one it has not had recently.',
@@ -333,10 +310,8 @@ router.post('/reset-password/:token', async (req, res, next) => {
 
     // Spend the token before writing, so a second submit with the same link fails.
     if (!(await consumeReset(reset.id))) return renderReset(req, res, null, { status: 404 });
-    // Nobody is signed in: whoever opened the emailed link did this.
     await updateUserPassword(reset.userId, newPassword, { method: 'reset-link' });
-    // AA-26: whoever was signed in as this account is signed out.
-    // That is the point of resetting a password you think someone else knows.
+    // aa-26 whoever was signed in as this account is signed out
     await revokeSessions(reset.userId);
     console.log(`[password-reset] password reset completed for ${reset.username} (id ${reset.userId})`);
     res.redirect(303, '/login?reset=done');

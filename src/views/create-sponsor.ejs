@@ -15,6 +15,7 @@
           <dt>Contact phone</dt><dd><%= created.contactPhone %></dd>
           <dt>Address</dt><dd><%= created.address %></dd>
         </dl>
+        <p><a class="button-link" href="/admin/create-user?role=sponsor&amp;sponsor=<%= created.id %>">Add its first sponsor user</a></p>
       </div>
     <% } %>
     <form method="POST" action="/admin/create-sponsor">

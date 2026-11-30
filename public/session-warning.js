@@ -1,10 +1,5 @@
-// Story AA-12: warn before an idle session expires, with a countdown and a way
-// to stay signed in.
-//
-// The server decides when a session dies (src/auth/session-timeout.js); this
-// only mirrors that clock. Timings come from data attributes the page carries,
-// so the two cannot drift apart. With scripts off nothing changes: the session
-// still expires server-side and the login page still explains why.
+// aa-12 warns before an idle session expires, with a way to stay signed in
+// mirrors the server's clock from data attributes; with scripts off the server still expires it
 (function () {
   var root = document.documentElement;
   var remainingMs = Number(root.getAttribute('data-session-remaining'));
@@ -29,7 +24,6 @@
   function build() {
     var el = document.createElement('div');
     el.className = 'session-warning';
-    // A live region so a screen reader announces it without stealing focus.
     el.setAttribute('role', 'alertdialog');
     el.setAttribute('aria-live', 'assertive');
     el.setAttribute('aria-labelledby', 'session-warning-title');
@@ -45,7 +39,6 @@
     document.body.appendChild(el);
 
     el.querySelector('[data-stay]').addEventListener('click', staySignedIn);
-    // Signing out from here goes through the normal POST form in the header.
     el.querySelector('a[href="/logout-now"]').addEventListener('click', function (event) {
       event.preventDefault();
       var form = document.querySelector('form[action="/logout"]');
@@ -60,7 +53,6 @@
   function show() {
     if (!dialog) dialog = build();
     dialog.classList.add('is-visible');
-    // Move focus to the button so a keyboard user can act immediately.
     var stay = dialog.querySelector('[data-stay]');
     if (stay) stay.focus();
   }
@@ -88,8 +80,7 @@
         hide();
       })
       .catch(function () {
-        // The session went while we asked. Reload so the server decides what
-        // the visitor sees, rather than guessing here.
+        // expired meanwhile: reload and let the server decide
         window.location.href = '/login?expired=1';
       })
       .finally(function () {
@@ -102,7 +93,6 @@
 
     if (msLeft <= 0) {
       clearInterval(ticker);
-      // Let the server expire the session and explain it on the login page.
       window.location.href = '/';
       return;
     }

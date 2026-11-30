@@ -126,6 +126,7 @@ describe('pages', () => {
       if (sql.includes('COUNT(*) AS requests FROM password_resets')) return [{ requests: 0 }];
       if (sql.startsWith('UPDATE password_resets SET used_at = NOW() WHERE user_id')) return { affectedRows: 0 };
       if (sql.startsWith('INSERT INTO password_resets')) return { insertId: 1 };
+      if (sql.includes('FROM sponsors ORDER BY')) return []; // usability: create user lists organizations
       throw new Error(`Unexpected query: ${sql}`);
     });
   });

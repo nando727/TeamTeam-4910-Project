@@ -69,9 +69,9 @@ describe('the list', () => {
     expect(page.text).toContain('<option value="revoked" >revoked</option>');
     expect(page.text).toContain('>Southstar Haulage</option>');
     expect(page.text).toContain('Showing 1 to 2 of 2 accounts.');
-    // No filters, so no WHERE clause on the list itself (the organization
-    // column's subqueries have their own).
-    expect(listQuery()[0]).toContain('FROM users u ORDER BY');
+    // No filters, so the list's only condition is leaving out deleted accounts
+    // (the organization column's subqueries have their own).
+    expect(listQuery()[0]).toContain("FROM users u WHERE u.status <> 'deleted' ORDER BY");
     expect(listQuery()[1]).toEqual([]);
     expect(listQuery()[0]).toContain('LIMIT 25 OFFSET 0');
   });

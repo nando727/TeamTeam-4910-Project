@@ -1,8 +1,4 @@
-// Story 22251: the JSON API enforces the same permissions as the pages.
-//
-// Pages redirect an anonymous visitor to /login and render a 403 page for the
-// wrong role. An API client wants neither: it gets a status code and a JSON
-// body, so a stray fetch never receives a login page it cannot read.
+// aa-45 the API enforces the same permissions as the pages, answering in JSON, never a login page
 
 function requireApiLogin(req, res, next) {
   if (!req.session.user) {
@@ -11,7 +7,7 @@ function requireApiLogin(req, res, next) {
   next();
 }
 
-// Checked after requireApiLogin, so req.session.user is set by the time this runs.
+// runs after requireApiLogin
 function requireApiRole(...roles) {
   const allowed = roles.flat();
   return (req, res, next) => {

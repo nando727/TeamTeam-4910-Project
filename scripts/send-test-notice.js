@@ -1,10 +1,4 @@
-// Sends the account notices (story AA-25 / 22227) to a real inbox, so the
-// wording and the SMTP settings can be checked against an actual mail client.
-//
-// This touches no database and changes nobody's password: it hands the notice
-// functions a made-up account row whose address is the recipient, so what
-// arrives is the same text the app sends, composed by the same code.
-//
+// sends the account notices to a real inbox to check wording and SMTP; touches no database
 // The deployed site sends through Gmail. If Gmail refuses the sign-in, the
 // password is almost always the cause: it must be a Google app password.
 require('dotenv').config();
@@ -16,8 +10,7 @@ const { notifyEmailChanged } = require('../src/auth/contact-notice');
 const KINDS = ['password', 'email', 'both'];
 const USAGE = 'Usage: npm run mail:test -- you@example.com [password|email|both]';
 
-// Deliberately a .invalid address: it is shown inside the email-change notice
-// as the "new" address, and that TLD can never be delivered to by anyone.
+// .invalid can never be delivered to
 const PRETEND_NEW_ADDRESS = 'someone-else@nowhere.invalid';
 
 function fail(message) {
@@ -29,15 +22,10 @@ async function main() {
   const [recipient, kind = 'both'] = process.argv.slice(2);
 
   if (!recipient) fail(USAGE);
-  // Not a validation of what addresses exist -- just enough to catch the
-  // argument being in the wrong place.
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(recipient)) fail(`"${recipient}" does not look like an email address.\n${USAGE}`);
   if (!KINDS.includes(kind)) fail(`Unknown notice "${kind}". Pick one of: ${KINDS.join(', ')}.\n${USAGE}`);
 
-  // sendMail falls back to writing the message to the log when the SMTP
-  // settings are incomplete, which for this script would look like success
-  // and deliver nothing. Refuse up front instead. Only the names are printed:
-  // one of these values is the password.
+  // incomplete settings would fall back to the log and look like success; names only, one is the password
   const missing = missingSmtpSettings();
   if (missing.length) {
     fail(
@@ -46,8 +34,6 @@ async function main() {
     );
   }
 
-  // The app defaults to the console transport so a fresh checkout needs no
-  // mail settings; the whole point here is a real send.
   process.env.MAIL_TRANSPORT = 'smtp';
 
   if (!process.env.APP_BASE_URL) {
@@ -62,16 +48,14 @@ async function main() {
   const sent = [];
 
   if (kind === 'password' || kind === 'both') {
-    // reset-link is the method worth seeing: it is the one that arrives when
-    // somebody else has asked for a reset on your account.
+    // reset-link is what arrives when someone else asked for a reset
     sent.push(['password changed', await notifyPasswordChanged(account, { method: 'reset-link' })]);
   }
   if (kind === 'email' || kind === 'both') {
     sent.push(['email address changed', await notifyEmailChanged(account, { ...account, email: PRETEND_NEW_ADDRESS })]);
   }
 
-  // sendMail never throws -- a failed send is recorded on the message it
-  // returns, so a script that only awaited it would always look successful.
+  // sendMail never throws, a failure is on the message it returns
   let failures = 0;
   for (const [label, message] of sent) {
     if (message && message.delivered) {

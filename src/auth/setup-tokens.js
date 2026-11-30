@@ -1,9 +1,5 @@
-// Story 22255: single-use, expiring links that let a newly created user set
-// their own password. The admin never chooses or sees it.
-//
-// The raw token lives only in the link. The database stores its SHA-256 hash,
-// so a database dump can't be used to claim an account — the same reasoning
-// behind hashing passwords.
+// aa-48 single-use, expiring links for a new user to set their own password
+// only the token's SHA-256 is stored, so a database dump can't claim an account
 
 const { randomBytes, createHash } = require('crypto');
 const db = require('../db');
@@ -19,7 +15,6 @@ function hashToken(rawToken) {
   return createHash('sha256').update(rawToken).digest('hex');
 }
 
-// Returns the raw token; the caller puts it in the link and then forgets it.
 async function issueSetupToken(userId) {
   const rawToken = randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + linkLifetimeHours() * 60 * 60 * 1000);
@@ -32,13 +27,11 @@ async function issueSetupToken(userId) {
   return rawToken;
 }
 
-// Absolute URL, built from the request, so the link works on localhost now and
-// from the deployed host later without any configuration.
+// built from the request, so it works on localhost and the deployed host
 function setupLinkFor(req, rawToken) {
   return `${req.protocol}://${req.get('host')}/setup/${rawToken}`;
 }
 
-// Returns the token row only when it is real, unused, and unexpired.
 async function findValidToken(rawToken) {
   if (typeof rawToken !== 'string' || rawToken.length === 0) return null;
 
@@ -53,8 +46,7 @@ async function findValidToken(rawToken) {
   return row;
 }
 
-// Marks a link as spent. Returns false when it was already used, so a double
-// submit can't set a password twice.
+// false when already spent, so a double submit can't set a password twice
 async function consumeToken(tokenId) {
   const result = await db.query(
     'UPDATE setup_tokens SET used_at = NOW() WHERE id = ? AND used_at IS NULL',
@@ -63,9 +55,7 @@ async function consumeToken(tokenId) {
   return result.affectedRows > 0;
 }
 
-// Spends every unused link for an account. Issuing a replacement calls this
-// first, so a resent link is the only one that works and an old link in an
-// inbox cannot be used later.
+// spends every unused link, so a resent one is the only one that works
 async function invalidateSetupTokens(userId) {
   const result = await db.query(
     'UPDATE setup_tokens SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL',
@@ -74,9 +64,7 @@ async function invalidateSetupTokens(userId) {
   return result.affectedRows || 0;
 }
 
-// Accounts that were sent a setup link and have never completed one, so an
-// admin can send a replacement. A user whose account was created with a
-// password of the admin's choosing has no rows here and needs a reset instead.
+// aa-50 accounts that never finished setup; one created with a password needs a reset instead
 async function userIdsAwaitingSetup() {
   const rows = await db.query(
     'SELECT user_id FROM setup_tokens GROUP BY user_id HAVING SUM(used_at IS NOT NULL) = 0'

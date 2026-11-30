@@ -21,6 +21,7 @@ const sponsors = [
 let passwordHash;
 let savedApplication;
 let applications;
+let members;
 
 beforeAll(async () => {
   passwordHash = await hashPassword('Password1!');
@@ -31,6 +32,7 @@ beforeAll(async () => {
 beforeEach(() => {
   savedApplication = null;
   applications = [];
+  members = [];
   vi.spyOn(db, 'query').mockImplementation(async (sql, params) => {
     // Story 22214: every sign-in now checks the lockout first. No failures here.
     if (sql.includes('latest_failure')) return [{ failures: 0, latest_failure: null }];
@@ -43,7 +45,8 @@ beforeEach(() => {
       return sponsors.map(sponsor => {
         const application = applications.find(a => a.driver_id === params[0] && a.sponsor_id === sponsor.id);
         return { ...sponsor, application_id: application?.id,
-          application_status: application?.status, rejection_reason: application?.rejection_reason };
+          application_status: application?.status, rejection_reason: application?.rejection_reason,
+          is_member: members.some(m => m.driver_id === params[0] && m.sponsor_id === sponsor.id) ? 1 : 0 };
       });
     }
     if (sql.startsWith('SELECT id, name FROM sponsors')) {
@@ -195,5 +198,24 @@ test('drivers only see their own application decisions', async () => {
   expect(page.text).toContain('href="/sponsors/8/apply"');
   const query = db.query.mock.calls.find(([sql]) => sql.startsWith('SELECT s.id'));
   expect(query[0]).toContain('a.driver_id = ?');
-  expect(query[1]).toEqual([2]);
+  expect(query[1]).toEqual([2, 2]);
+});
+
+// usability an admin can add a driver to a sponsor with no application
+test('a sponsor an admin added the driver to shows as a membership, not an invitation to apply', async () => {
+  members = [{ driver_id: 1, sponsor_id: 8 }];
+  const page = await (await login()).get('/sponsors').expect(200);
+
+  expect(page.text).toContain("You are a member of this sponsor's incentive program.");
+  expect(page.text).not.toContain('href="/sponsors/8/apply"');
+  expect(page.text).toContain('href="/sponsors/7/apply"');
+  const query = db.query.mock.calls.find(([sql]) => sql.startsWith('SELECT s.id'));
+  expect(query[1]).toEqual([1, 1]);
+});
+
+test('a sponsor the driver is not in still offers the application', async () => {
+  const page = await (await login()).get('/sponsors').expect(200);
+
+  expect(page.text).not.toContain('You are a member');
+  expect(page.text).toContain('href="/sponsors/8/apply"');
 });

@@ -1,8 +1,4 @@
-// Story 22217: a Show/Hide control for password fields.
-//
-// The button is created here rather than written into the page, so a visitor
-// without JavaScript never sees a control that does nothing. The field itself
-// stays a plain <input type="password"> in the HTML.
+// aa-16 a Show/Hide button, created here so a visitor without JavaScript never sees a dead control
 (function () {
   var fields = document.querySelectorAll('input[type="password"][data-toggle-visibility]');
 
@@ -13,19 +9,18 @@
     wrapper.appendChild(input);
 
     var button = document.createElement('button');
-    // Not a submit button: inside a form, the default type would submit it.
+    // inside a form the default type would submit
     button.type = 'button';
     button.className = 'password-toggle';
     button.textContent = 'Show';
     button.setAttribute('aria-pressed', 'false');
     button.setAttribute('aria-controls', input.id);
-    // The visible word is the accessible name; aria-label adds what it acts on.
     button.setAttribute('aria-label', 'Show password');
 
     button.addEventListener('click', function () {
       var nowVisible = input.type === 'password';
 
-      // Changing type moves the caret to the end in some browsers, so put it back.
+      // changing type moves the caret in some browsers
       var start = input.selectionStart;
       var end = input.selectionEnd;
 

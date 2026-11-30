@@ -24,7 +24,6 @@ beforeEach(() => {
   passwordUpdates = [];
   inserts = [];
   vi.spyOn(db, 'query').mockImplementation(async (sql, params) => {
-    // Story 22214: every sign-in now checks the lockout first. No failures here.
     if (sql.includes('latest_failure')) return [{ failures: 0, latest_failure: null }];
 
     if (sql.startsWith('INSERT INTO login_attempts')) return {};
@@ -39,25 +38,19 @@ beforeEach(() => {
       return users.filter(u => u.id === params[0]).map(u => ({ ...u, name: null, email: null }));
     }
     if (sql.startsWith('UPDATE users SET password_hash')) { passwordUpdates.push(params); return { affectedRows: 1 }; }
-    // Story 22225: setting a password spends any unused setup link for the
-    // account. Nothing here was sent one.
     if (sql.startsWith('UPDATE setup_tokens SET used_at')) return { affectedRows: 0 };
-    // Story AA-27: setting a password also voids any pending reset link.
     if (sql.startsWith('UPDATE password_resets SET used_at = NOW() WHERE user_id')) return { affectedRows: 0 };
-    // Audit log requirement (story AA-55): recorded in the one audit table.
     if (sql.startsWith('INSERT INTO audit_events')) return { insertId: 1 };
-    // Story AA-79: the hash now in force is remembered so it cannot be
-    // reused. No rows here, so there is never anything to prune.
     if (sql.startsWith('INSERT INTO password_history')) return { insertId: 1 };
     if (sql.startsWith('SELECT id FROM password_history')) return [];
     if (sql.startsWith('SELECT password_hash FROM password_history')) return [];
     if (sql.startsWith('SELECT id FROM users WHERE email')) return [];
     if (sql.startsWith('INSERT INTO users')) { inserts.push(params); return { insertId: 9 }; }
-    // AA-26: a password change signs the account out elsewhere.
     if (sql.startsWith('UPDATE users SET sessions_valid_from')) return { affectedRows: 1 };
     if (sql.startsWith('SELECT UNIX_TIMESTAMP(sessions_valid_from)')) return [{ cutoff_ms: Date.now() }];
     if (sql.startsWith('SELECT sessions_valid_from')) return [{ revoked: 0 }];
     if (sql.includes('FROM email_changes')) return []; // aa-39 no email change waiting
+    if (sql.includes('FROM sponsors ORDER BY')) return []; // usability: create user lists organizations
     throw new Error(`Unexpected query: ${sql}`);
   });
 });
@@ -195,8 +188,7 @@ describe('admin create-user uses the same rules', () => {
   });
 
   test('the JSON API applies the rules as well', async () => {
-    // Story 22251: the endpoint is admin-only now, so sign in before checking
-    // that the password rules still apply to it.
+    // aa-45 admin-only now
     const agent = await login('admin1');
     const res = await agent.post('/api/users').send({ ...account, password: 'weakpassword' }).expect(400);
     expect(res.body.error).toContain('uppercase letter');

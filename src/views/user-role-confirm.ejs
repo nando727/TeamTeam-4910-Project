@@ -5,6 +5,7 @@
       <h1>Confirm role change</h1>
       <p class="lede">A role change removes what belonged to the old role. Everything it will remove is listed below.</p>
     </div>
+    <% if (locals.error) { %><p class="error" role="alert"><%= error %></p><% } %>
     <dl class="details">
       <dt>Username</dt><dd><%= user.username %></dd>
       <dt>Name</dt><dd><%= user.name || '—' %></dd>
@@ -33,14 +34,24 @@
       <% }); %>
     </ul>
 
-    <% if (impact.to === 'sponsor') { %>
-      <p class="info" role="status">A sponsor user acts for one organization, and this change does not set one. Until an administrator links them to an organization, they will be able to sign in but will see no applications, drivers, or reports.</p>
-    <% } %>
     <p class="hint"><%= user.username %> will be signed out of every device, so the new role applies the next time they sign in.</p>
 
     <form action="/admin/manage-users/<%= user.id %>/role/confirm" method="POST">
       <input type="hidden" name="token" value="<%= token %>">
       <input type="hidden" name="confirmId" value="<%= draft.confirmId %>">
+      <% if (impact.to === 'sponsor') { %>
+        <%# usability: a sponsor user always acts for one organization %>
+        <label for="sponsorId">Organization</label>
+        <% if (sponsors.length) { %>
+          <select id="sponsorId" name="sponsorId" required>
+            <option value="">Select an organization</option>
+            <% sponsors.forEach(sponsor => { %><option value="<%= sponsor.id %>"><%= sponsor.name %></option><% }); %>
+          </select>
+          <p class="hint">The company <%= user.username %> will work for.</p>
+        <% } else { %>
+          <p class="hint">There are no active organizations yet. <a href="/admin/create-sponsor">Create one</a> first.</p>
+        <% } %>
+      <% } %>
       <div class="button-row">
         <button type="submit" class="button--danger">Confirm: make <%= user.username %> a <%= impact.to %></button>
         <a class="button-link" href="<%= draft.returnTo || '/admin/manage-users' %>">Cancel</a>

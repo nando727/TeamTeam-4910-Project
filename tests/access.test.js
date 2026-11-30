@@ -18,6 +18,7 @@ beforeEach(async () => {
       ['FROM about', () => [ABOUT]],
       ['SELECT id, full_name, contact_email, reason, status', () => []],
       ['FROM sponsors s LEFT JOIN sponsor_applications', () => []],
+      ['FROM sponsors ORDER BY', () => []],   // usability: create user lists organizations
       ['INSERT INTO users', (sql, params) => { inserted.users.push(params); return { insertId: 42 }; }],
       ['INSERT INTO sponsors', (sql, params) => { inserted.sponsors.push(params); return { insertId: 8 }; }],
       ['UPDATE users SET name', (sql, params) => { inserted.names.push(params); return { affectedRows: 1 }; }],

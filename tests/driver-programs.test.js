@@ -143,7 +143,7 @@ test('driver sees their own current balance, including zero and an inactive spon
   expect(page.text).toContain('0 points');
   const query = db.query.mock.calls.find(([sql]) => sql.includes('FROM driver_sponsors'));
   expect(query[0]).toContain('ds.driver_id = ?');
-  expect(query[0]).toContain("a.status = 'approved'");
+  expect(query[0]).not.toContain('sponsor_applications');
   expect(query[1]).toEqual([1]);
   programs[0].point_balance = 1250;
   programs[0].status = 'inactive';
@@ -152,13 +152,22 @@ test('driver sees their own current balance, including zero and an inactive spon
   expect(refreshed.text).toContain('This sponsor is currently inactive.');
 });
 
-test('a second sponsor approval is rolled back when the driver already has a membership', async () => {
+// usability an admin can add a driver to a sponsor directly, with no application
+test('approving a driver an admin already added keeps the membership and saves the decision', async () => {
   conn.execute.mockResolvedValueOnce([[{ driver_id: 12, status: 'pending' }]])
     .mockResolvedValueOnce([{ affectedRows: 1 }])
-    .mockRejectedValueOnce(Object.assign(new Error('Duplicate driver'), { code: 'ER_DUP_ENTRY' }));
-  await expect(setApplicationStatus(6, 'approved', 8)).rejects.toMatchObject({ code: 'DRIVER_ALREADY_SPONSORED' });
-  expect(conn.rollback).toHaveBeenCalledOnce();
-  expect(conn.commit).not.toHaveBeenCalled();
+    .mockRejectedValueOnce(Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' }));
+  expect(await setApplicationStatus(6, 'approved', 8)).toBe(true);
+  expect(conn.commit).toHaveBeenCalledOnce();
+  expect(conn.rollback).not.toHaveBeenCalled();
+});
+
+test('a sponsor an admin added shows on the program page with no application behind it', async () => {
+  programs = [{ id: 8, name: 'ClemsonTesting', status: 'active', point_balance: 0 }];
+  const page = await (await login()).get('/driver/programs').expect(200);
+  expect(page.text).toContain('ClemsonTesting');
+  expect(page.text).not.toContain('You have not joined a sponsor program yet.');
+  expect(db.query.mock.calls.some(([sql]) => sql.includes('sponsor_applications'))).toBe(false);
 });
 
 test('point history requires a driver login', async () => {

@@ -1,21 +1,7 @@
-// Backlog AA-13: refuse sessions that were issued before the account's
-// revocation cutoff, so "sign out everywhere" reaches sessions this request
-// knows nothing about.
-//
-// Each session records when it was issued (req.session.issuedAt, set at
-// login); an account carries a cutoff (users.sessions_valid_from). A session
-// outlives the cutoff only if it was issued strictly after it. That makes the
-// check work across devices and across server instances without having to find
-// those sessions.
-//
-// This was originally the only option, because sessions lived in the web
-// server's memory and could not be listed or deleted by user. Story AA-71 moved
-// them into a sessions table, so deleting a user's rows is now possible too —
-// the cutoff is kept anyway: it is one check that also covers a session saved
-// between the delete and the reply, and a signed-out session is refused even if
-// its row is somehow still there.
-//
-// Both timestamps come from MySQL, so they cannot disagree about the time.
+/* aa-13 refuses sessions issued before the account's cutoff (users.sessions_valid_from)
+ * works across devices and servers without finding the sessions; kept after aa-71 because it
+ * also covers a session saved between a delete and the reply
+*/
 
 const { sessionsRevokedSince } = require('../users/store');
 
@@ -26,12 +12,9 @@ function wantsJson(req) {
 async function check(req, res, next) {
   if (!req.session || !req.session.user) return next();
 
-  // While an admin is impersonating, the session is still the admin's: it is
-  // their revocations that should end it, not the account they are acting as.
+  // while impersonating it's the admin's session, so the admin's revocations end it
   const owner = req.session.impersonator || req.session.user;
-  // The database compares the two times; see sessionsRevokedSince. MySQL
-  // DATETIME keeps whole seconds, so a session issued in the same second as
-  // the cutoff is refused rather than trusted.
+  // compared in MySQL; a session in the cutoff's own second is refused
   const revoked = await sessionsRevokedSince(owner.id, req.session.issuedAt || 0);
   if (!revoked) return next();
 

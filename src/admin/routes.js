@@ -3,7 +3,8 @@ const { randomBytes } = require('crypto');
 const {
   VALID_ROLES, USER_STATUSES, DuplicateError, createUser, findUserById, listUsers, updateUserStatus,
   updateUserPassword, countRecentFailedLogins, revokeSessions, SamePasswordError,
-  searchUsers, countUsers, countActiveAdmins, roleChangeImpact, changeUserRole,
+  searchUsers, countUsers, countActiveAdmins, roleChangeImpact, changeUserRole, setSponsorOrganization,
+  deleteImpact, deleteAccount,
 } = require('../users/store');
 const { createSponsor, listSponsors, findSponsorById } = require('../sponsors/store');
 const { listDriversForSponsor, listSponsorAccounts } = require('../sponsors/accounts');
@@ -36,23 +37,31 @@ const read = (req, key) => (typeof req.body[key] === 'string' ? req.body[key].tr
 
 // ---- Create user ----------------------------------------------------------
 
-const EMPTY_USER = { name: '', email: '', username: '', role: '' };
+const EMPTY_USER = { name: '', email: '', username: '', role: '', sponsorId: '' };
 
-function renderCreateUser(req, res, values, { error = null, created = null, setupLink = null, mailNotice = null, status = 200 } = {}) {
+// usability: only active organizations are offered
+const activeSponsors = async () => (await listSponsors()).filter(s => s.status === 'active');
+
+async function renderCreateUser(req, res, values, { error = null, created = null, setupLink = null, mailNotice = null, status = 200 } = {}) {
   return res.status(status).render('create-user', {
-    values, roles: VALID_ROLES, error, created, setupLink, mailNotice, token: formToken(req),
-    rules: PUBLIC_RULES, maxLength: MAX_PASSWORD_LENGTH,
+    values, roles: VALID_ROLES, sponsors: await activeSponsors(), error, created, setupLink, mailNotice,
+    token: formToken(req), rules: PUBLIC_RULES, maxLength: MAX_PASSWORD_LENGTH,
   });
 }
 
-router.get('/create-user', (req, res) => {
-  renderCreateUser(req, res, EMPTY_USER);
+// ?role=sponsor&sponsor=<id> prefills the form, from "Add its first sponsor user"
+router.get('/create-user', async (req, res, next) => {
+  const role = VALID_ROLES.includes(req.query.role) ? req.query.role : '';
+  const sponsorId = role === 'sponsor' && positiveInt(req.query.sponsor) ? String(positiveInt(req.query.sponsor)) : '';
+  try {
+    await renderCreateUser(req, res, { ...EMPTY_USER, role, sponsorId });
+  } catch (err) { next(err); }
 });
 
 router.post('/create-user', async (req, res, next) => {
   const values = {
     name: read(req, 'name'), email: read(req, 'email'),
-    username: read(req, 'username'), role: read(req, 'role'),
+    username: read(req, 'username'), role: read(req, 'role'), sponsorId: read(req, 'sponsorId'),
   };
   // Never echoed back to the page; the field is emptied on every re-render.
   const password = typeof req.body.password === 'string' ? req.body.password : '';
@@ -66,16 +75,23 @@ router.post('/create-user', async (req, res, next) => {
   // meet the shared complexity rules.
   if (password) problems.push(...passwordProblems(password));
   if (!VALID_ROLES.includes(values.role)) problems.push('Choose a role: driver, sponsor, or admin.');
-  if (problems.length) return renderCreateUser(req, res, values, { error: problems.join(' '), status: 400 });
 
   try {
-    // With no password chosen, the account gets an unguessable one nobody
-    // holds, so the only way in is the setup link.
+    let organization = null;
+    if (values.role === 'sponsor') {
+      organization = (await activeSponsors()).find(s => s.id === positiveInt(values.sponsorId)) || null;
+      if (!organization) problems.push('Choose the organization this sponsor user works for.');
+    }
+    if (problems.length) return await renderCreateUser(req, res, values, { error: problems.join(' '), status: 400 });
+
+    // no password chosen: an unguessable one nobody holds, so the setup link is the only way in
     const usesSetupLink = password.length === 0;
     const created = await createUser({
-      ...values,
+      name: values.name, email: values.email, username: values.username, role: values.role,
+      sponsorId: organization ? organization.id : null,
       password: usesSetupLink ? randomBytes(32).toString('hex') : password,
     });
+    created.organization = organization ? organization.name : null;
 
     let setupLink = null;
     let mailNotice = null;
@@ -88,7 +104,7 @@ router.post('/create-user', async (req, res, next) => {
         text: [
           `Hello ${created.name},`,
           '',
-          `An account has been created for you as a ${created.role}.`,
+          `An account has been created for you as a ${created.role}${created.organization ? ` with ${created.organization}` : ''}.`,
           'Choose your password using the link below:',
           '',
           setupLink,
@@ -99,9 +115,11 @@ router.post('/create-user', async (req, res, next) => {
       mailNotice = setupMailNotice(mail);
     }
 
-    renderCreateUser(req, res, EMPTY_USER, { created, setupLink, mailNotice });
+    await renderCreateUser(req, res, EMPTY_USER, { created, setupLink, mailNotice });
   } catch (err) {
-    if (err instanceof DuplicateError) return renderCreateUser(req, res, values, { error: err.message, status: 409 });
+    if (err instanceof DuplicateError) {
+      return renderCreateUser(req, res, values, { error: err.message, status: 409 }).catch(next);
+    }
     next(err);
   }
 });
@@ -189,6 +207,8 @@ router.param('userId', async (req, res, next, id) => {
     if (!/^[1-9]\d*$/.test(id) || Number(id) > 2147483647) return res.status(400).send('Please select a valid user.');
     const user = await findUserById(Number(id));
     if (!user) return res.status(404).send('That user no longer exists.');
+    // usability: a deleted account is closed for good, nothing else may change it
+    if (user.status === 'deleted') return res.status(409).send(`${user.username} was deleted, so it can't be changed.`);
     req.targetUser = user;
     next();
   } catch (err) { next(err); }
@@ -235,7 +255,7 @@ function manageFilterState(source = {}, prefix = '') {
   return {
     q: value('q').slice(0, 128),
     role: VALID_ROLES.includes(role) ? role : '',
-    status: USER_STATUSES.includes(status) ? status : '',
+    status: USER_STATUSES.includes(status) || status === 'deleted' ? status : '',
     sponsor: positiveInt(value('sponsor')) ? value('sponsor') : '',
     page: positiveInt(value('page')) ? value('page') : '',
   };
@@ -283,11 +303,9 @@ router.get('/manage-users', async (req, res, next) => {
     state.page = page > 1 ? String(page) : '';
     const users = await searchUsers(filters, { limit: MANAGE_PAGE_SIZE, offset: (page - 1) * MANAGE_PAGE_SIZE });
 
-    // Story 22255 follow-up: who still owes us a password, so the list can
-    // offer them a fresh setup link.
+    // aa-50 who still owes a password, to offer a fresh setup link
     const awaitingSetup = new Set(await userIdsAwaitingSetup());
-    // Story AA-72: who cannot sign in right now, so the list can let them
-    // back in. One query for the page, not one per account.
+    // aa-72 who can't sign in right now, one query for the page
     const locked = await lockedUsernames();
     const pageHref = n => manageUsersPath({ ...state, page: n > 1 ? String(n) : '' });
     const filtered = Boolean(state.q || state.role || state.status || state.sponsor);
@@ -297,7 +315,7 @@ router.get('/manage-users', async (req, res, next) => {
       users: users.map(user => ({
         ...user, awaitingSetup: awaitingSetup.has(user.id), locked: locked.has(user.username),
       })),
-      statuses: USER_STATUSES, roles: VALID_ROLES, sponsors, state, filters: state, filtered, chosenSponsor,
+      statuses: USER_STATUSES, filterStatuses: [...USER_STATUSES, 'deleted'], roles: VALID_ROLES, sponsors, state, filters: state, filtered, chosenSponsor,
       error: problems.length ? problems.join(' ') : null,
       notice: takeNotice(req), currentUserId: req.session.user.id, token: formToken(req),
       total, page, pageCount, pageSize: MANAGE_PAGE_SIZE,
@@ -308,13 +326,11 @@ router.get('/manage-users', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Story AA-72: the accounts that cannot sign in right now, on their own page.
-// Manage users marks them, but "who is locked out?" is the question an admin
-// has when somebody calls them, and it should not mean reading every row.
+// aa-72 the locked accounts on their own page, the question an admin has when someone calls
 router.get('/locked-users', async (req, res, next) => {
   try {
     const locked = await lockedUsernames();
-    const users = (await listUsers()).filter(user => locked.has(user.username));
+    const users = (await listUsers()).filter(user => locked.has(user.username) && user.status !== 'deleted');
     res.render('locked-users', { users, notice: takeNotice(req), token: formToken(req) });
   } catch (err) { next(err); }
 });
@@ -323,7 +339,7 @@ router.get('/locked-users', async (req, res, next) => {
 // the same confirm step as the full list, filtered to the admin team.
 router.get('/admin-accounts', async (req, res, next) => {
   try {
-    const admins = await listUsers({ role: 'admin' });
+    const admins = (await listUsers({ role: 'admin' })).filter(admin => admin.status !== 'deleted');
     res.render('admin-accounts', {
       admins, statuses: USER_STATUSES, notice: takeNotice(req), currentUserId: req.session.user.id, token: formToken(req),
     });
@@ -358,21 +374,17 @@ router.post('/manage-users/:userId/status', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Story AA-72: let a locked-out user sign in again without waiting out the
-// clock. The form token is required by the router-wide guard above, like every
-// other action on this page.
 router.post('/manage-users/:userId/unlock', async (req, res, next) => {
   const user = req.targetUser;
   try {
-    // Checked first so the notice tells the truth, the same way a status
-    // change that changes nothing says so.
+    // checked first, so the notice tells the truth
     const returnTo = returnPathFor(req);
     const locked = await lockedUsernames();
     if (!locked.has(user.username)) {
       return flashAndRedirect(req, res, { kind: 'info', text: `No change needed, ${user.username} is not locked out.` }, returnTo);
     }
 
-    // the login_unlocks row this writes is the audit record of the unlock
+    // the login_unlocks row is the audit record
     await clearLockout(user.username, actingAdminId(req));
     flashAndRedirect(req, res, { kind: 'success', text: `${user.username} can sign in again.` }, returnTo);
   } catch (err) { next(err); }
@@ -461,9 +473,14 @@ router.get('/manage-users/:userId/role/confirm', async (req, res, next) => {
       delete req.session.roleChange;
       return flashAndRedirect(req, res, { kind: 'info', text: `No change needed, ${req.targetUser.username} is already a ${draft.role}.` }, draft.returnTo);
     }
-    res.render('user-role-confirm', { user: req.targetUser, draft, impact, token: formToken(req) });
+    await renderRoleConfirm(req, res, draft, impact);
   } catch (err) { next(err); }
 });
+
+async function renderRoleConfirm(req, res, draft, impact, { error = null, status = 200 } = {}) {
+  const sponsors = impact.to === 'sponsor' ? await activeSponsors() : [];
+  res.status(status).render('user-role-confirm', { user: req.targetUser, draft, impact, sponsors, error, token: formToken(req) });
+}
 
 router.post('/manage-users/:userId/role/confirm', async (req, res, next) => {
   const user = req.targetUser;
@@ -472,13 +489,24 @@ router.post('/manage-users/:userId/role/confirm', async (req, res, next) => {
     return res.status(400).send('Confirm the role change before saving it.');
   }
   try {
+    // usability: a new sponsor user picks their organization here
+    let organization = null;
+    if (draft.role === 'sponsor') {
+      organization = (await activeSponsors()).find(s => s.id === positiveInt(read(req, 'sponsorId'))) || null;
+      if (!organization) {
+        const impact = await roleChangeImpact(user.id, draft.role);
+        if (impact) return renderRoleConfirm(req, res, draft, impact, { error: 'Choose the organization this sponsor user works for.', status: 400 });
+        delete req.session.roleChange;
+        return flashAndRedirect(req, res, { kind: 'info', text: `No change needed, ${user.username} is already a sponsor.` }, draft.returnTo);
+      }
+    }
     delete req.session.roleChange;
     // The account may have changed since the draft was made; both rules are
     // checked again before anything is written.
     const refusal = await roleChangeRefusal(req, user, draft.role);
     if (refusal) return flashAndRedirect(req, res, { kind: 'error', text: refusal }, draft.returnTo);
 
-    const result = await changeUserRole(user.id, draft.role);
+    const result = await changeUserRole(user.id, draft.role, { sponsorId: organization ? organization.id : null });
     if (!result.changed) {
       return flashAndRedirect(req, res, {
         kind: 'info',
@@ -491,7 +519,9 @@ router.post('/manage-users/:userId/role/confirm', async (req, res, next) => {
       .map(([key, count]) => `${count} ${key}`);
     await recordEvent({
       type: 'role.changed', actorId: actingAdminId(req), subjectId: user.id,
-      detail: `${result.from} to ${result.to}` + (removed.length ? `; removed ${removed.join(', ')}` : '; nothing to remove'),
+      sponsorId: organization ? organization.id : null,
+      detail: `${result.from} to ${result.to}` + (organization ? ` for ${organization.name}` : '')
+        + (removed.length ? `; removed ${removed.join(', ')}` : '; nothing to remove'),
     });
 
     // The old role is in their session, and so is anything it let them see.
@@ -500,8 +530,78 @@ router.post('/manage-users/:userId/role/confirm', async (req, res, next) => {
     await revokeSessions(user.id);
     flashAndRedirect(req, res, {
       kind: 'success',
-      text: `${user.username} is now a ${result.to}. They were signed out everywhere, so the new role applies the next time they sign in.`,
+      text: `${user.username} is now a ${result.to}${organization ? ` for ${organization.name}` : ''}. They were signed out everywhere, so the new role applies the next time they sign in.`,
     }, draft.returnTo);
+  } catch (err) { next(err); }
+});
+
+// ---- Deleting an account ----------------------------------------------------
+
+// usability: refused for yourself and for the last admin who can sign in
+async function deleteRefusal(req, user) {
+  if (user.id === req.session.user.id) return 'You cannot delete your own account. Ask another administrator to do it.';
+  if (user.role === 'admin' && user.status === 'active' && (await countActiveAdmins()) <= 1) {
+    return `${user.username} is the only administrator who can sign in, so it cannot be deleted.`;
+  }
+  return null;
+}
+
+router.get('/manage-users/:userId/delete', async (req, res, next) => {
+  const user = req.targetUser;
+  try {
+    const refusal = await deleteRefusal(req, user);
+    if (refusal) return flashAndRedirect(req, res, { kind: 'error', text: refusal });
+    res.render('user-delete-confirm', { user, impact: await deleteImpact(user.id), token: formToken(req) });
+  } catch (err) { next(err); }
+});
+
+router.post('/manage-users/:userId/delete', async (req, res, next) => {
+  const user = req.targetUser;
+  try {
+    const refusal = await deleteRefusal(req, user);
+    if (refusal) return flashAndRedirect(req, res, { kind: 'error', text: refusal });
+    if (!(await deleteAccount(user.id))) {
+      return flashAndRedirect(req, res, { kind: 'info', text: `${user.username} was already deleted.` });
+    }
+    await recordEvent({ type: 'account.deleted', actorId: actingAdminId(req), subjectId: user.id, detail: `${user.role} ${user.username}` });
+    flashAndRedirect(req, res, { kind: 'success', text: `${user.username} was deleted. Their history stays in the audit log and reports.` });
+  } catch (err) { next(err); }
+});
+
+// ---- A sponsor user's organization -----------------------------------------
+
+// usability: signs the user out everywhere, since the old organization is in their session
+function requireSponsorUser(req, res, next) {
+  if (req.targetUser.role !== 'sponsor') return res.status(400).send('Only sponsor users belong to an organization.');
+  next();
+}
+
+async function renderOrganization(req, res, { error = null, status = 200 } = {}) {
+  res.status(status).render('user-organization', {
+    user: req.targetUser, sponsors: await activeSponsors(), error, token: formToken(req),
+  });
+}
+
+router.get('/manage-users/:userId/organization', requireSponsorUser, async (req, res, next) => {
+  try { await renderOrganization(req, res); } catch (err) { next(err); }
+});
+
+router.post('/manage-users/:userId/organization', requireSponsorUser, async (req, res, next) => {
+  const user = req.targetUser;
+  try {
+    const organization = (await activeSponsors()).find(s => s.id === positiveInt(read(req, 'sponsorId')));
+    if (!organization) return renderOrganization(req, res, { error: 'Choose an active organization.', status: 400 });
+    if (organization.id === user.sponsor_id) {
+      return flashAndRedirect(req, res, { kind: 'info', text: `No change needed, ${user.username} already works for ${organization.name}.` });
+    }
+    const before = user.sponsor_id ? ((await findSponsorById(user.sponsor_id)) || {}).name || 'a removed organization' : 'none';
+    await setSponsorOrganization(user.id, organization.id);
+    await recordEvent({
+      type: 'organization.changed', actorId: actingAdminId(req), subjectId: user.id, sponsorId: organization.id,
+      detail: `${before} to ${organization.name}`,
+    });
+    await revokeSessions(user.id);
+    flashAndRedirect(req, res, { kind: 'success', text: `${user.username} now works for ${organization.name}. They were signed out everywhere so it applies at once.` });
   } catch (err) { next(err); }
 });
 
@@ -660,10 +760,7 @@ router.post('/manage-users/:userId/password', async (req, res, next) => {
         changedBy: req.session.impersonator ? req.session.impersonator.id : req.session.user.id,
       });
     } catch (err) {
-      // Stories 22232 (AA-29) and 28211 (AA-79): the store refuses a password
-      // the account has had recently, and refuses it before it touches
-      // anything, so there is nothing to undo here. The wording is the
-      // admin's: it is not their password.
+      // aa-29, aa-79 refused before anything is touched, worded for the admin
       if (!(err instanceof SamePasswordError)) throw err;
       const failedLogins = await countRecentFailedLogins(user.username);
       return renderResetPassword(req, res, {
@@ -672,8 +769,7 @@ router.post('/manage-users/:userId/password', async (req, res, next) => {
       });
     }
 
-    // AA-26: the account being reset is signed out everywhere. An
-    // admin resetting their own password keeps the session they are using.
+    // aa-26 the account is signed out everywhere; an admin resetting their own keeps this session
     const cutoffMs = await revokeSessions(user.id);
     if (req.session.user.id === user.id) req.session.issuedAt = cutoffMs + 1;
 
@@ -681,16 +777,12 @@ router.post('/manage-users/:userId/password', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Story 22255 follow-up: a setup link expires after SETUP_LINK_HOURS, so an
-// admin can issue a replacement. Only for accounts that have never completed
-// setup; an account with a password of its own gets a reset instead.
+// aa-50 a replacement setup link, only for accounts that never finished setup
 router.post('/manage-users/:userId/setup-link', async (req, res, next) => {
   try {
-    // router.param above has already validated the id and loaded the account,
-    // and the router requires a form token on every POST.
     const user = req.targetUser;
 
-    // Re-checked here rather than trusting the button that was rendered.
+    // re-checked rather than trusting the rendered button
     const awaiting = await userIdsAwaitingSetup();
     if (!awaiting.includes(user.id)) {
       return flashAndRedirect(req, res, {
@@ -699,7 +791,6 @@ router.post('/manage-users/:userId/setup-link', async (req, res, next) => {
       });
     }
 
-    // The replacement is the only link that works from now on.
     await invalidateSetupTokens(user.id);
     const rawToken = await issueSetupToken(user.id);
     const setupLink = setupLinkFor(req, rawToken);

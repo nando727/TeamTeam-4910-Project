@@ -1,0 +1,43 @@
+<%# usability: deleting closes an account for good but keeps its history %>
+<%- include('partials/head', { title: 'Delete account' }) %>
+  <section class="card card--form">
+    <div class="page-header">
+      <span class="eyebrow">Administration</span>
+      <h1>Delete <%= user.username %>?</h1>
+      <p class="lede">The account is closed for good. It can't sign in again and can't be restored.</p>
+    </div>
+    <dl class="details">
+      <dt>Username</dt><dd><%= user.username %></dd>
+      <dt>Name</dt><dd><%= user.name || '—' %></dd>
+      <dt>Role</dt><dd><span class="role-chip"><%= user.role %></span></dd>
+    </dl>
+
+    <div class="confirm-box" role="region" aria-labelledby="removes-title">
+      <h2 id="removes-title">What this removes</h2>
+      <ul class="recovery">
+        <% if (impact.memberships) { %>
+          <li><%= impact.memberships %> sponsorship<%= impact.memberships === 1 ? '' : 's' %>, including <%= impact.points.toLocaleString('en-US') %> point<%= impact.points === 1 ? '' : 's' %></li>
+        <% } %>
+        <% if (impact.pending) { %>
+          <li><%= impact.pending %> pending sponsor application<%= impact.pending === 1 ? '' : 's' %></li>
+        <% } %>
+        <li>the password, email address and phone number<%= user.role === 'sponsor' ? ', and the link to their organization' : '' %></li>
+        <li>every signed-in session, and any setup, reset or email-change link waiting in their inbox</li>
+      </ul>
+    </div>
+
+    <h2 class="section-title">What stays</h2>
+    <ul class="recovery">
+      <li>the name and username, so the audit log, point history and sales reports still say who it was</li>
+      <li>the username itself, which no new account can take</li>
+    </ul>
+
+    <form action="/admin/manage-users/<%= user.id %>/delete" method="POST">
+      <input type="hidden" name="token" value="<%= token %>">
+      <div class="button-row">
+        <button type="submit" class="button--danger">Delete <%= user.username %></button>
+        <a class="button-link" href="/admin/manage-users">Cancel</a>
+      </div>
+    </form>
+  </section>
+<%- include('partials/foot') %>

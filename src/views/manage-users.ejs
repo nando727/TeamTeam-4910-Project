@@ -35,7 +35,7 @@
         <label for="status">Status</label>
         <select id="status" name="status">
           <option value="">All statuses</option>
-          <% statuses.forEach(status => { %>
+          <% filterStatuses.forEach(status => { %>
             <option value="<%= status %>" <%= state.status === status ? 'selected' : '' %>><%= status %></option>
           <% }); %>
         </select>
@@ -105,16 +105,18 @@
                   <% } %>
                 </td>
                 <td>
-                  <% if (user.sponsorNames) { %><%= user.sponsorNames %><% } else { %><span class="muted small">—</span><% } %>
-                  <% if (user.role === 'driver') { %>
+                  <% if (user.sponsorNames) { %><%= user.sponsorNames %><% } else if (user.role === 'sponsor' && user.status !== 'deleted') { %><span class="status-badge status-warning">No organization</span><% } else { %><span class="muted small">—</span><% } %>
+                  <% if (user.role === 'driver' && user.status !== 'deleted') { %>
                     <p class="cell-note"><a class="small" href="/admin/manage-users/<%= user.id %>/sponsors">Edit sponsors</a></p>
+                  <% } else if (user.role === 'sponsor' && user.status !== 'deleted') { %>
+                    <p class="cell-note"><a class="small" href="/admin/manage-users/<%= user.id %>/organization"><%= user.sponsorNames ? 'Change organization' : 'Assign organization' %></a></p>
                   <% } %>
                 </td>
                 <td>
                   <%# The dropdown shows the current role and is the way to change it. %>
-                  <% if (user.id === currentUserId) { %>
+                  <% if (user.id === currentUserId || user.status === 'deleted') { %>
                     <span class="role-chip"><%= user.role %></span>
-                    <p class="cell-note muted small">Your own role</p>
+                    <% if (user.id === currentUserId) { %><p class="cell-note muted small">Your own role</p><% } %>
                   <% } else { %>
                     <form class="status-form" method="POST" action="/admin/manage-users/<%= user.id %>/role">
                       <input type="hidden" name="token" value="<%= token %>">
@@ -130,6 +132,10 @@
                   <% } %>
                 </td>
                 <td>
+                  <%# usability: a deleted account is closed for good, so it has no controls %>
+                  <% if (user.status === 'deleted') { %>
+                    <span class="status-badge status-revoked">deleted</span>
+                  <% } else { %>
                   <form class="status-form" method="POST" action="/admin/manage-users/<%= user.id %>/status">
                     <input type="hidden" name="token" value="<%= token %>">
                     <%- include('partials/manage-filters', { state }) %>
@@ -141,6 +147,7 @@
                     </select>
                     <button type="submit">Update</button>
                   </form>
+                  <% } %>
                   <%# Story AA-72: being blocked by failed sign-ins is not an account
                       status, so it sits beside the status rather than inside it. %>
                   <% if (user.locked) { %>
@@ -152,7 +159,9 @@
                 </td>
                 <td>
                   <div class="cell-actions">
-                    <% if (user.awaitingSetup) { %>
+                    <% if (user.status === 'deleted') { %>
+                      <span class="muted small">Account closed</span>
+                    <% } else if (user.awaitingSetup) { %>
                       <form class="status-form" method="POST" action="/admin/manage-users/<%= user.id %>/setup-link">
                         <input type="hidden" name="token" value="<%= token %>">
                         <%- include('partials/manage-filters', { state }) %>
@@ -163,12 +172,15 @@
                     <% } else { %>
                       <a class="button-link button--small" href="/admin/manage-users/<%= user.id %>/password?from=manage-users">Reset password</a>
                     <% } %>
-                    <% if (user.role !== 'admin') { %>
+                    <% if (user.role !== 'admin' && user.status !== 'deleted') { %>
                       <form class="status-form" method="POST" action="/admin/impersonate/<%= user.id %>">
                         <input type="hidden" name="token" value="<%= token %>">
                         <%- include('partials/manage-filters', { state }) %>
                         <button type="submit" class="button--small">Sign in as</button>
                       </form>
+                    <% } %>
+                    <% if (user.status !== 'deleted' && user.id !== currentUserId) { %>
+                      <a class="button-link button--small button--danger" href="/admin/manage-users/<%= user.id %>/delete">Delete</a>
                     <% } %>
                   </div>
                 </td>

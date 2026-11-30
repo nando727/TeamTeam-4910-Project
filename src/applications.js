@@ -57,10 +57,11 @@ async function setApplicationStatus(applicationId, status, sponsorId, rejectionR
       [status, status === 'rejected' ? rejectionReason : null, applicationId, sponsorId]
     );
     if (status === 'approved') {
+      // usability an admin may have added the driver already, the approval still stands
       await conn.execute(
         'INSERT INTO driver_sponsors (driver_id, sponsor_id) VALUES (?, ?)',
         [applications[0].driver_id, sponsorId]
-      );
+      ).catch(err => { if (err.code !== 'ER_DUP_ENTRY') throw err; });
       //TODO: get the restoration stuff actually working
       //const restored = await restoreHeldBalance(conn, { id, sponsorId });
       
@@ -82,11 +83,6 @@ async function setApplicationStatus(applicationId, status, sponsorId, rejectionR
     return true;
   } catch (err) {
     await conn.rollback();
-    if (err.code === 'ER_DUP_ENTRY') {
-      const conflict = new Error('This driver already belongs to a sponsor. A driver can join only one sponsor at a time.');
-      conflict.code = 'DRIVER_ALREADY_SPONSORED';
-      throw conflict;
-    }
     throw err;
   } finally {
     conn.release();

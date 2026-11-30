@@ -29,7 +29,6 @@ beforeEach(() => {
   logs = [];
   vi.spyOn(console, 'log').mockImplementation((...args) => { logs.push(args.join(' ')); });
   vi.spyOn(db, 'query').mockImplementation(async (sql, params) => {
-    // Story 22214: every sign-in now checks the lockout first. No failures here.
     if (sql.includes('latest_failure')) return [{ failures: 0, latest_failure: null }];
 
     if (sql.startsWith('INSERT INTO login_attempts')) return {};
@@ -43,7 +42,7 @@ beforeEach(() => {
       for (const r of resets) if (r.user_id === params[0] && !r.used_at) { r.used_at = new Date(); n++; }
       return { affectedRows: n };
     }
-    // Story AA-20: how many links this account has asked for recently.
+    // aa-20 links asked for recently
     if (sql.includes('COUNT(*) AS requests FROM password_resets')) {
       const [userId, minutes] = params;
       const since = Date.now() - minutes * 60 * 1000;
@@ -65,17 +64,11 @@ beforeEach(() => {
       return { affectedRows: r ? 1 : 0 };
     }
     if (sql.startsWith('UPDATE users SET password_hash')) { passwordUpdates.push(params); return { affectedRows: 1 }; }
-    // Story 22225: setting a password spends any unused setup link for the
-    // account. Nothing here was sent one.
     if (sql.startsWith('UPDATE setup_tokens SET used_at')) return { affectedRows: 0 };
-    // Audit log requirement (story AA-55): recorded in the one audit table.
     if (sql.startsWith('INSERT INTO audit_events')) return { insertId: 1 };
-    // Story AA-79: the hash now in force is remembered so it cannot be
-    // reused. No rows here, so there is never anything to prune.
     if (sql.startsWith('INSERT INTO password_history')) return { insertId: 1 };
     if (sql.startsWith('SELECT id FROM password_history')) return [];
     if (sql.startsWith('SELECT password_hash FROM password_history')) return [];
-    // AA-26: a password change signs the account out elsewhere.
     if (sql.startsWith('UPDATE users SET sessions_valid_from')) return { affectedRows: 1 };
     if (sql.startsWith('SELECT UNIX_TIMESTAMP(sessions_valid_from)')) return [{ cutoff_ms: Date.now() }];
     if (sql.startsWith('SELECT sessions_valid_from')) return [{ revoked: 0 }];
@@ -146,8 +139,7 @@ describe('forgot password', () => {
 });
 
 describe('what the page says about delivery', () => {
-  // These run against an unknown username: the page is identical either way and
-  // nothing is sent, so the imaginary mail server below is never dialled.
+  // an unknown username: the page is the same and nothing is sent
   const NAMES = ['MAIL_TRANSPORT', 'MAIL_HOST', 'MAIL_USER', 'MAIL_PASSWORD', 'MAIL_FROM'];
   const CONFIGURED = {
     MAIL_TRANSPORT: 'smtp', MAIL_HOST: 'smtp.example.invalid',

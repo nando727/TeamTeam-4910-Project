@@ -72,7 +72,7 @@ async function cancelEmailChange(userId) {
 
 /* spends the link, then moves the account to the new address
  * returns { email } on success, { reason } when it can't happen
- * the old address gets the aa-25 notice, as before
+ * the old address gets the aa-37 notice
 */
 async function confirmEmailChange(rawToken) {
   const change = await findEmailChange(rawToken);

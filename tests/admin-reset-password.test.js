@@ -27,7 +27,6 @@ beforeEach(() => {
   passwordUpdates = [];
   revocations = [];
   vi.spyOn(db, 'query').mockImplementation(async (sql, params) => {
-    // Story 22214: every sign-in now checks the lockout first. No failures here.
     if (sql.includes('latest_failure')) return [{ failures: 0, latest_failure: null }];
 
     if (sql.startsWith('INSERT INTO login_attempts')) return {};
@@ -47,21 +46,13 @@ beforeEach(() => {
     if (sql.startsWith('SELECT id, name, contact_email AS contactEmail')) return SPONSOR_OPTIONS;
     if (sql.includes('FROM users ORDER BY')) return users;
     if (sql.startsWith('UPDATE users SET password_hash')) { passwordUpdates.push(params); return { affectedRows: 1 }; }
-    // AA-26: a password change signs the account out elsewhere.
     if (sql.startsWith('UPDATE users SET sessions_valid_from')) { revocations.push(params[0]); return { affectedRows: 1 }; }
     if (sql.startsWith('SELECT UNIX_TIMESTAMP(sessions_valid_from)')) return [{ cutoff_ms: Date.now() }];
     if (sql.startsWith('SELECT sessions_valid_from')) return [{ revoked: 0 }];
-    // Story 22255 follow-up: the list asks who still owes us a password.
     if (sql.startsWith('SELECT user_id FROM setup_tokens')) return [];
-    // Story 22225: setting a password spends any unused setup link for the
-    // account. Nothing here was sent one.
     if (sql.startsWith('UPDATE setup_tokens SET used_at')) return { affectedRows: 0 };
-    // Story AA-27: setting a password also voids any pending reset link.
     if (sql.startsWith('UPDATE password_resets SET used_at = NOW() WHERE user_id')) return { affectedRows: 0 };
-    // Audit log requirement (story AA-55): recorded in the one audit table.
     if (sql.startsWith('INSERT INTO audit_events')) return { insertId: 1 };
-    // Story AA-79: the hash now in force is remembered so it cannot be
-    // reused. No rows here, so there is never anything to prune.
     if (sql.startsWith('INSERT INTO password_history')) return { insertId: 1 };
     if (sql.startsWith('SELECT id FROM password_history')) return [];
     if (sql.startsWith('SELECT password_hash FROM password_history')) return [];
@@ -160,7 +151,7 @@ describe('admin password reset', () => {
     expect(passwordUpdates).toEqual([]);
   });
 
-  // AA-26: the account whose password an admin resets is signed out.
+  // aa-26
   test('the reset signs that account out of its own sessions', async () => {
     const agent = await login('admin1');
     const token = hiddenValue(await agent.get('/admin/manage-users/1/password?from=manage-users'), 'token');

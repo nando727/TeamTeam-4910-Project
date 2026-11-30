@@ -12,7 +12,6 @@ const {
 const PAGE_SIZE = 25;
 const CSV_LIMIT = 10000;
 
-// the filters in the query string, shared by the page and the CSV
 async function readFilters(req) {
   const me = req.session.user;
   const pinned = me.role === 'admin' ? null : me.sponsorId;
@@ -28,7 +27,6 @@ async function readFilters(req) {
   return {
     problems, sponsors, pinned,
     filters: { category: category || null, sponsorId: pinned || (sponsor ? sponsor.id : null), userId, from, to },
-    // what links and the form carry forward
     state: { category, sponsor: sponsor ? String(sponsor.id) : '', user: userId ? String(userId) : '', from, to },
   };
 }
@@ -79,7 +77,6 @@ function auditPages(base) {
     } catch (err) { next(err); }
   }
 
-  // the same filters as the page, every row instead of one page
   async function csv(req, res, next) {
     try {
       const read = await readFilters(req);

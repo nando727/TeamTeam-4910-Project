@@ -25,7 +25,6 @@ beforeAll(async () => {
 beforeEach(() => {
   statusUpdates = [];
   vi.spyOn(db, 'query').mockImplementation(async (sql, params) => {
-    // Story 22214: every sign-in now checks the lockout first. No failures here.
     if (sql.includes('latest_failure')) return [{ failures: 0, latest_failure: null }];
 
     if (sql.startsWith('INSERT INTO login_attempts')) return {};
@@ -46,7 +45,6 @@ beforeEach(() => {
       statusUpdates.push(params);
       return { affectedRows: 1 };
     }
-    // Story 22255 follow-up: the list asks who still owes us a password.
     if (sql.startsWith('SELECT user_id FROM setup_tokens')) return [];
     throw new Error(`Unexpected query: ${sql}`);
   });
@@ -170,12 +168,10 @@ test('a status form without the session token is rejected', async () => {
   expect(statusUpdates).toEqual([]);
 });
 
-// The table had grown to nine columns, two of which said the same thing twice.
 test('the status control is the status: one coloured cell, no badge repeating it', async () => {
   const agent = await login('admin1');
   const { page } = await loadList(agent);
 
-  // sponsor1 is disabled here, the other two are active.
   expect(page.text).toContain('class="status-select status-disabled"');
   expect(page.text).toContain('class="status-select status-active"');
   expect(page.text).not.toMatch(/status-badge status-(active|disabled|revoked)/);
@@ -185,9 +181,7 @@ test('the list names and identifies each account, then its controls', async () =
   const agent = await login('admin1');
   const { page } = await loadList(agent);
 
-  // name, username and email share the account cell, so the table fits without scrolling
   const headers = [...page.text.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map(m => m[1]);
   expect(headers).toEqual(['Account', 'Sponsors', 'Role', 'Status', 'Actions']);
-  // role and status submit when picked, the buttons stay for a browser without JS
   expect(page.text.match(/data-autosubmit/g).length).toBeGreaterThanOrEqual(2);
 });
