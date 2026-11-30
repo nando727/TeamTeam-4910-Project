@@ -117,6 +117,11 @@ function ruleAdjustment(rule, rawAmount, rawReason) {
   return { amount, reason };
 }
 
+// LIKE treats % and _ as wildcards; escape them so typed text is literal.
+function escapeLike(value) {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 async function listOtherRulesets(sponsorId, { name = null } = {}) {
   const params = [sponsorId || 0];
   let nameClause = '';

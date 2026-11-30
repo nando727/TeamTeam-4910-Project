@@ -3,6 +3,7 @@ const path = require('path');
 const express = require('express');
 const session = require('express-session');
 const authRoutes = require('./auth/routes');
+const { recordEvent } = require('./audit/log');
 const signupRoutes = require('./auth/signup');
 const { sessionTimeout, idleLimitMs, warningLeadMs, remainingMs } = require('./auth/session-timeout');
 const { sessionRevocation } = require('./auth/session-revocation');
@@ -214,6 +215,7 @@ app.get('/organization', requireLogin, requireSponsor, async (req, res, next) =>
   } catch (err) { next(err); }
 });
 
+const DRIVER_STATUSES = ['active', 'disabled', 'revoked'];
 
 const parseBalance = (value) => {
   if (typeof value !== 'string' || value.trim() === '') return null;
@@ -245,16 +247,17 @@ app.get('/drivers', requireLogin, requireSponsor, async (req, res, next) => {
   const nameFilter = typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 128) : '';
   const minBalance = parseBalance(req.query.minBalance);
   const maxBalance = parseBalance(req.query.maxBalance);
+  const statusFilter = DRIVER_STATUSES.includes(req.query.status) ? req.query.status : '';
   try {
     const sponsorId = req.session.user.sponsorId;
     const [drivers, sponsorAccounts] = await Promise.all([
-      listDriversForSponsor(sponsorId, { name: nameFilter || null, minBalance, maxBalance }),
+      listDriversForSponsor(sponsorId, { name: nameFilter || null, minBalance, maxBalance, status: statusFilter || null }),
       listSponsorAccounts(sponsorId),
     ]);
     const notice = req.session.accountNotice || null;
     delete req.session.accountNotice;
     res.render('sponsor/drivers', {
-      drivers, sponsorAccounts, nameFilter,
+      drivers, sponsorAccounts, nameFilter, statusFilter, statuses: DRIVER_STATUSES,
       minBalance: minBalance ?? '', maxBalance: maxBalance ?? '',
       notice, formToken: formToken(req), currentUserId: req.session.user.id,
     });
@@ -327,6 +330,30 @@ app.post('/accounts/:userId/delete', requireLogin, requireSponsor, requireFormTo
     }
     flash(req, 'success', `Deleted ${member.username}. Their history stays in the audit log.`);
     res.redirect(303, '/drivers');
+  } catch (err) { next(err); }
+});
+
+app.post('/drivers/:userId/impersonate', requireLogin, requireSponsor, requireFormToken, loadOrgMember, requireDriverMember, async (req, res, next) => {
+  const driver = req.member; // loadOrgMember already proved they belong to the session's organization
+  const refuse = text => { flash(req, 'error', text); return res.redirect(303, '/drivers'); };
+  // A second impersonation would overwrite the first, and the banner could then
+  // only switch back to the sponsor, never to the admin who started it.
+  if (req.session.impersonator) return refuse('Stop acting as another user before signing in as a driver.');
+  if (driver.status !== 'active') {
+    return refuse(`Cannot sign in as ${driver.username}: that account is ${driver.status}. Only active accounts can be impersonated.`);
+  }
+  try {
+    const sponsor = req.session.user;
+    await recordEvent({
+      type: 'impersonation.started', actorId: sponsor.id, subjectId: driver.id, sponsorId: sponsor.sponsorId,
+      detail: `sponsor signed in as ${driver.username}`,
+    });
+    req.session.impersonator = { id: sponsor.id, username: sponsor.username, role: sponsor.role, sponsorId: sponsor.sponsorId ?? null, returnTo: '/drivers' };
+    req.session.user = { id: driver.id, username: driver.username, role: driver.role, sponsorId: sponsor.sponsorId };
+    delete req.session.purchaseDraft; // a sponsor's pending purchase must not carry into the driver's session
+    delete req.session.cart;
+    console.log(`[impersonation] ${sponsor.username} (id ${sponsor.id}) started acting as ${driver.username} (id ${driver.id})`);
+    res.redirect(303, '/');
   } catch (err) { next(err); }
 });
 
@@ -680,7 +707,6 @@ app.post('/sponsor-users/create', requireLogin, requireSponsor, requireFormToken
   }
 });
 
-//Can't figure out where all of the driver pages are built so I'm putting it here for now
 app.get('/my-rules', requireLogin, async (req, res, next) => {
   if (req.session.user.role !== 'driver') return denyAccess(req, res, { needs: 'driver' });
   try {

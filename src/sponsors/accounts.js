@@ -29,8 +29,7 @@ const MEMBER_OF_ORG = `(
 // held per membership, and driver_sponsors.point_balance is the balance every
 // other part of the app reads and writes -- the point adjustment form, the
 // catalog purchase, and the reports.
-async function listDriversForSponsor(sponsorId, { name = null, minBalance = null, maxBalance = null } = {}) {
-  const params = [sponsorId];
+async function listDriversForSponsor(sponsorId, { name = null, minBalance = null, maxBalance = null, status = null } = {}) {  const params = [sponsorId];
   const conditions = ['ds.sponsor_id = ?'];
 
   if (name) {
@@ -44,6 +43,10 @@ async function listDriversForSponsor(sponsorId, { name = null, minBalance = null
   if (maxBalance !== null) {
     conditions.push('ds.point_balance <= ?');
     params.push(maxBalance);
+  }
+  if (status) {
+    conditions.push('u.status = ?');
+    params.push(status);
   }
 
   return db.query(
