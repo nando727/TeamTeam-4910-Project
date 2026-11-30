@@ -1,9 +1,9 @@
 <%- include('../partials/head', { title: 'Bulk upload' }) %>
   <section class="card">
     <div class="page-header">
-      <span class="eyebrow">Administration</span>
+      <span class="eyebrow"><%= scope === 'admin' ? 'Administration' : 'Your organization' %></span>
       <h1>Bulk upload</h1>
-      <p class="lede">Load organizations, sponsor users, and driver users from one pipe-delimited text file. Every row is checked on its own: a bad row is reported and skipped, and the rest of the file still loads. New users receive a setup link to choose their own password.</p>
+      <p class="lede">Load <%= scope === 'admin' ? 'organizations, sponsor users, and driver users' : 'sponsor users and drivers into your organization, or give drivers points,' %> from one pipe-delimited text file. Every row is checked on its own: a bad row is reported and skipped, and the rest of the file still loads. New users receive a setup link to choose their own password.</p>
     </div>
 
     <% if (error) { %><p class="error" role="alert"><%= error %></p><% } %>
@@ -12,10 +12,12 @@
       <h2 class="section-title">Results for <%= result.filename %></h2>
       <div class="totals">
         <div class="total"><span class="total__label">Rows read</span><span class="total__value"><%= result.summary.lines %></span></div>
-        <div class="total"><span class="total__label">Organizations created</span><span class="total__value"><%= result.summary.organizations %></span></div>
+        <% if (scope === 'admin') { %><div class="total"><span class="total__label">Organizations created</span><span class="total__value"><%= result.summary.organizations %></span></div><% } %>
         <div class="total"><span class="total__label">Sponsor users created</span><span class="total__value"><%= result.summary.sponsorUsers %></span></div>
         <div class="total"><span class="total__label">Driver users created</span><span class="total__value"><%= result.summary.driverUsers %></span></div>
+        <div class="total"><span class="total__label">Existing drivers updated</span><span class="total__value"><%= result.summary.driversUpdated %></span></div>
         <div class="total"><span class="total__label">Point changes</span><span class="total__value"><%= result.summary.pointChanges %></span></div>
+        <div class="total"><span class="total__label">Rows flagged</span><span class="total__value"><%= result.summary.flagged %></span></div>
         <div class="total"><span class="total__label">Rows with errors</span><span class="total__value <%= result.summary.errors ? 'delta--neg' : '' %>"><%= result.summary.errors %></span></div>
       </div>
       <% if (result.summary.lines === 0) { %>
@@ -26,6 +28,9 @@
         <% } else { %>
           <p class="success" role="status" style="margin-top: 16px;">Every row loaded.</p>
         <% } %>
+        <% if (result.summary.flagged) { %>
+          <p class="info" role="status"><%= result.summary.flagged %> row<%= result.summary.flagged === 1 ? ' was' : 's were' %> loaded with part of the row ignored, as flagged below.</p>
+        <% } %>
         <div class="table-wrap">
           <table class="table">
             <thead>
@@ -33,11 +38,12 @@
             </thead>
             <tbody>
               <% result.rows.forEach(row => { %>
+                <% const badge = { created: 'active', updated: 'active', skipped: 'inactive', flagged: 'warning' }[row.status] || 'revoked'; %>
                 <tr class="<%= row.status === 'error' ? 'row-error' : row.status === 'skipped' ? 'is-muted' : '' %>">
                   <td class="num"><%= row.line %></td>
                   <td><span class="role-chip"><%= row.type %></span></td>
-                  <td><span class="status-badge status-<%= row.status === 'created' ? 'active' : row.status === 'skipped' ? 'inactive' : 'revoked' %>"><%= row.status %></span></td>
-                  <td><%= row.message %><% if (row.status === 'error') { %><br><code class="small muted"><%= row.raw %></code><% } %></td>
+                  <td><span class="status-badge status-<%= badge %>"><%= row.status %></span></td>
+                  <td><%= row.message %><% if (row.status === 'error' || row.status === 'flagged') { %><br><code class="small muted"><%= row.raw %></code><% } %></td>
                   <td><% if (row.setupLink) { %><input class="setup-link" type="text" readonly value="<%= row.setupLink %>" aria-label="Setup link for <%= row.username %>" data-select-on-focus><br><span class="small mail-outcome--<%= row.mailKind %>"><%= row.mailKind === 'sent' ? 'Emailed' : row.mailKind === 'failed' ? 'Email failed: pass the link on' : 'Not emailed: no email service' %></span><% } %></td>
                 </tr>
               <% }); %>
@@ -55,15 +61,21 @@
       <pre class="format"><% format.forEach(line => { %><%= line %>
 <% }); %></pre>
       <ul class="small">
-        <li>An <strong>O</strong> row creates the organization so rows below it can add users to it. An existing organization can be used without an O row.</li>
-        <li>A row naming an organization that does not exist, and was not created earlier in the file, is skipped.</li>
+        <% if (scope === 'admin') { %>
+          <li>An <strong>O</strong> row creates the organization so rows below it can add users to it. An existing organization can be used without an O row, and an O row for one is skipped.</li>
+          <li>A row naming an organization that does not exist, and was not created earlier in the file, is skipped.</li>
+        <% } else { %>
+          <li>Leave the organization field empty: every row loads into your organization. A name there is flagged and ignored, and O rows are refused.</li>
+        <% } %>
+        <li>A driver whose email already exists gets the points and joins the organization; a new one is created first. Either way they are accepted, with no application.</li>
+        <li>Points on an <strong>S</strong> row are flagged and ignored: sponsor users don't hold points. An existing sponsor user is skipped.</li>
         <li>Points without a reason, or a reason without points, is an error. Negative points deduct.</li>
         <li>There is no row type for admin users.</li>
-        <li><a href="/admin/bulk-upload/sample.txt">Download a sample file</a> that exercises every rule.</li>
+        <li><a href="<%= base %>/sample.txt">Download a sample file</a>.</li>
       </ul>
     </div>
 
-    <form method="POST" action="/admin/bulk-upload" enctype="multipart/form-data" data-report-form>
+    <form method="POST" action="<%= base %>" enctype="multipart/form-data" data-report-form>
       <%# The token must come before the file so it is checked before any row is processed. %>
       <input type="hidden" name="token" value="<%= token %>">
       <label for="file">Upload file</label>

@@ -568,35 +568,35 @@ problem should not mark a working web server as unhealthy.
 
 ## Bulk upload (requirement change RC#1)
 
-Admins open **Users -> Bulk upload** (`/admin/bulk-upload`) and upload a
-pipe-delimited text file. The format lives in ONE place, the `FORMAT` object at
-the top of `src/bulk/parser.js`; the upload page, the sample file, and the
-tests follow it. Current layout, no header line, bracketed fields optional:
+Admins use **Users -> Bulk upload** (`/admin/bulk-upload`), sponsors use **Bulk upload**
+(`/organization/bulk-upload`). Both take a pipe-delimited file, no header line, bracketed
+fields optional. The format lives in ONE place, the `FORMAT` object in
+`src/bulk/parser.js`; the pages, sample files and tests follow it.
 
 ```
-O|organization name
-S|organization name|first name|last name|email
+O|organization name                                          (admins only)
+S|organization name|first name|last name|email|[points]|[reason]
 D|organization name|first name|last name|email|[points]|[reason]
 ```
 
-Rules: an `O` row creates the organization so later rows can use it; a row
-naming an organization that does not exist and was not created earlier in the
-file is skipped; points without a reason (or a reason without points) is an
-error; there is no row type for admin users. Every bad row is reported with its
-line number and skipped, and processing continues. New users get an
-unguessable password plus the existing setup link, shown on the results page
-and written to the mail log. Points on a `D` row go through the shared point
-adjustment, so the `point_transactions` row, the balance, and the driver alert
-are written together.
+- **Admins** name an existing organization, or one created by an earlier `O` row; an `O`
+  row for an existing one is skipped. **Sponsors** leave the organization empty: a name
+  there is flagged and ignored, rows load into their own organization, `O` rows are refused.
+- **Users are matched by email.** A new driver is created; an existing driver gets the
+  points and joins the organization. Either way they're accepted, no application.
+- **Points on an `S` row are flagged and ignored**, and the sponsor user is still created.
+  An existing sponsor user is skipped.
+- Points without a reason, or a reason without points, is an error. No row type for admins.
+- Each row is reported by line as created, updated, flagged (loaded, part of it ignored),
+  skipped, or error (not loaded); processing always continues. New users get a setup link.
+- Points go through the shared point adjustment, so `point_transactions`, the balance and
+  the driver alert are written together.
 
-The file is streamed and processed line by line (`busboy`), so there is no size
-limit in the app, and `.platform/nginx/conf.d/upload-size.conf` lifts the
-Elastic Beanstalk proxy's 1 MB default. Organizations created from an `O` row
-get placeholder contact details until a sponsor edits them. The sponsor-side
-upload (Ford and Fernando) reuses `src/bulk/parser.js` and `src/bulk/loader.js`
-with a sponsor-scoped actor, which refuses `O` rows and other organizations.
-
-Sample file: `docs/bulk-upload-sample.txt` (also downloadable from the page).
+The file streams line by line (`busboy`), so there's no size limit, and
+`.platform/nginx/conf.d/upload-size.conf` lifts the proxy's 1 MB default. Organizations from
+an `O` row get placeholder contact details until a sponsor edits them. Samples:
+`docs/bulk-upload-sample.txt` and `docs/bulk-upload-sponsor-sample.txt`, downloadable from
+each page. `tests/rc1-bulk-upload.test.js` runs the professor's own sample files.
 
 ## Multiple sponsors per driver (requirement change RC#2)
 
